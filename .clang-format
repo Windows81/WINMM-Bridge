@@ -1,0 +1,15 @@
+BasedOnStyle: Google
+ColumnLimit: 88
+
+# Braces & Blocks
+BreakBeforeBraces: Attach
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortFunctionsOnASingleLine: None
+SortIncludes: Never
+
+# Braced Initializer Lists (Breaks after '{', keeps '};' on the last line)
+Cpp11BracedListStyle: true
+SpaceBeforeCpp11BracedList: true
+AlignAfterOpenBracket: BlockIndent
+BreakBeforeBinaryOperators: None

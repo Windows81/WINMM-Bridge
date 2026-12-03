@@ -1,0 +1,7 @@
+build/
+build-next/
+old/
+tmp/
+*.dll
+*.pptm
+*.log
