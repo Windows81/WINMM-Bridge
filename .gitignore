@@ -1,7 +1,11 @@
 build/
 build-next/
-old/
 tmp/
 *.dll
 *.pptm
 *.log
+
+
+# Added by cargo
+
+/target

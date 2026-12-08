@@ -415,9 +415,11 @@ static void run_command_and_capture_output(
 // per line until the peer closes or a send fails.
 static void bridge_session_loop(void) {
   SOCKET socket_handle = socket(AF_INET, SOCK_STREAM, 0);
-  struct sockaddr_in server_address;
-  server_address.sin_family = AF_INET;
-  server_address.sin_port = htons(2222);
+  struct addrinfo hints;
+  struct addrinfo* result = NULL;
+  hints.ai_family = AF_UNSPEC;
+  hints.ai_socktype = SOCK_STREAM;
+  hints.ai_protocol = IPPROTO_TCP;
 
   // Reads destination address if file exists; gets gateway address otherwise.
   if (!read_file_into("dest.txt", socket_dest_buffer, sizeof(socket_dest_buffer)))
@@ -425,8 +427,8 @@ static void bridge_session_loop(void) {
 
   printf("CONNECTING TO ADDRESS: %s", socket_dest_buffer);
 
-  InetPtonA(AF_INET, socket_dest_buffer, &server_address.sin_addr);
-  if (connect(
+  if (getaddrinfo(socket_dest_buffer, "2222", &hints, &result) == 0 &&
+      connect(
           socket_handle, (struct sockaddr*)&server_address, sizeof(server_address)
       ) < 0) {
     closesocket(socket_handle);
