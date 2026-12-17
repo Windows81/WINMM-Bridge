@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# pcget - pull a file from the Windows PC to this machine over pcrun.
+#
+# pcput pushes phone -> PC; pcget is the reverse. The file travels as base64
+# through the pcrun console stream (marker-delimited, decoded locally), so
+# newlines/CRLF are never mangled and the result is verified by SHA-256.
+# Refuses to overwrite an existing local file unless --force is given —
+# this is what guards /usr/local/bin copies from being clobbered silently.
+#
+# Usage:
+#   pcget 'C:\path\file.ext' [dest]        # dest defaults to ./<filename>
+#   pcget --force 'C:\path\file.ext' [dest]
+#   pcget -h
+#
+# Examples:
+#   pcget 'C:\Users\USER\Downloads\dlltest\mdnotif'
+#   pcget --force 'C:\Users\USER\Downloads\dlltest\pocopencode.ps1' /usr/local/bin/pocopencode.ps1
+#
+# Limits: files up to 1 MiB. For bigger things, split or stream with a different tool.
+set -euo pipefail
+# Note: do not pipe through awk without markers — pcrun prints its own
+# "pcrun: connected …" lines ahead of payload output.
+
+usage() { sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+[ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ] && usage 0
+
+force=0
+[ "${1:-}" = "--force" ] && { force=1; shift; }
+[ $# -ge 1 ] || { usage 64; }
+remote=$1
+dest=${2:-}
+
+base=$(printf '%s' "$remote" | tr '\\' '\n' | tail -1)
+[ -n "$base" ] || { printf 'pcget: bad remote path\n' >&2; exit 64; }
+dest=${dest:-$base}
+
+# Refuse to clobber unless asked to (this is the safety net).
+if [ -e "$dest" ] && [ "$force" -ne 1 ]; then
+    printf 'pcget: %s exists; pass --force to overwrite\n' "$dest" >&2
+    exit 64
+fi
+
+# Escape single quotes for the PowerShell single-quoted string.
+rq=$(printf '%s' "$remote" | sed "s/'/''/g")
+
+# Stage 1: existence, size, hash, one pcrun call.
+meta=$(timeout 60 pcrun -t 50 "powershell -NoProfile -Command \"if (Test-Path -LiteralPath '$rq') { \$i = Get-Item -LiteralPath '$rq'; 'SIZE=' + \$i.Length.ToString(); 'SHA=' + (Get-FileHash -Algorithm SHA256 -LiteralPath '$rq').Hash.ToLower() } else { 'MISSING=1' }\"" 2>&1) || { printf 'pcget: pcrun failed\n' >&2; exit 65; }
+printf '%s\n' "$meta" | grep -q '^MISSING=1' && { printf 'pcget: no such file on the PC: %s\n' "$remote" >&2; exit 66; }
+size=$(printf '%s\n' "$meta" | sed -n 's/^SIZE=\([0-9]*\).*$/\1/p' | head -1)
+sha_pc=$(printf '%s\n' "$meta" | sed -n 's/^SHA=\([a-f0-9]*\).*$/\1/p' | head -1)
+[ -n "$size" ] && [ -n "$sha_pc" ] || { printf 'pcget: could not read size/hash from PC output:\n%s\n' "$meta" >&2; exit 65; }
+[ "$size" -le 1048576 ] || { printf 'pcget: file is %s bytes (>1 MiB); refuse to base64-pull\n' "$size" >&2; exit 66; }
+
+# Stage 2: fetch base64, marker-delimited.
+raw=$(timeout 120 pcrun -t 110 "powershell -NoProfile -Command \"\$b = [IO.File]::ReadAllBytes('$rq'); 'B64START'; [Convert]::ToBase64String(\$b); 'B64END'\"" 2>&1) || { printf 'pcget: pcrun failed fetching body\n' >&2; exit 65; }
+# The PC prints CRLF, so markers arrive as "B64START\r". Strip \r first or
+# the anchored sed patterns never match (bug fixed 2026-11-24).
+b64=$(printf '%s\n' "$raw" | tr -d '\r' | sed -n '/^B64START$/,/^B64END$/p' | sed '1d;$d' | tr -d '\n')
+[ -n "$b64" ] || { printf 'pcget: no payload in PC output:\n%s\n' "$(printf '%s' "$raw" | tail -3)" >&2; exit 65; }
+
+tmp=$(mktemp) || exit 65
+printf '%s' "$b64" | base64 -d > "$tmp" 2>/dev/null || { printf 'pcget: base64 decode failed\n' >&2; rm -f "$tmp"; exit 65; }
+
+# Stage 3: verify SHA-256 against the PC's hash; only then install.
+sha_local=$(sha256sum "$tmp" | cut -d' ' -f1)
+if [ "$sha_local" != "$sha_pc" ]; then
+    printf 'pcget: SHA-256 mismatch (pc=%s local=%s); leaving destination untouched\n' "$sha_pc" "$sha_local" >&2
+    rm -f "$tmp"; exit 65
+fi
+mv "$tmp" "$dest"
+printf 'pcget: %s -> %s (%s bytes, sha256 %s… verified)\n' "$remote" "$dest" "$size" "${sha_pc:0:12}"
+
+# Log the exchange (best effort — a read-only pull still deserves a row).
+log=/root/opencode-workspace/pc-send-notes.md
+if [ -f "$log" ]; then
+    printf -- '- %s · GET %s · %s B · sha256 %s · %s → %s\n' \
+        "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$base" "$size" "${sha_pc:0:12}" "$remote" "$dest" \
+        >> "$log" 2>/dev/null || true
+fi

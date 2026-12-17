@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# pcaddr - report the phone's and the PC's address on the USB network link.
+#
+# The phone's tether address is NOT stable: Android chooses a random /24 for
+# each tethering session, so it is different every time
+# address on this device. Anything that hardcodes it breaks after a
+# reboot. This tool reads the live link instead: the phone's address comes from
+# the interface, and the PC's address comes from the kernel neighbour table
+# (the phone is the DHCP server, so the PC has no lease file to consult).
+#
+# Usage:
+#     pcaddr                     # two lines: phone <ip> and pc <ip>
+#     pcaddr phone               # just the phone address, for scripting
+#     pcaddr pc                  # just the PC address
+#     pcaddr --json              # {"iface":...,"phone":...,"pc":...}
+#     pcaddr --wait 20 pc        # wait up to 20s for the PC to appear
+#
+# Examples:
+#     pcps "$(printf 'hostname')" -H "$(pcaddr pc)"
+#     HOSTIP=$(pcaddr phone) || echo "no USB network"
+#
+# Exit codes: 0 found, 1 not found, 64 bad usage.
+set -euo pipefail
+
+usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+
+IFACES=(rndis0 usb0)
+WAIT=0
+JSON=0
+WANT=both
+while [ $# -gt 0 ]; do
+    a=$1; shift
+    case $a in
+        -h|--help) usage 0 ;;
+        --json)    JSON=1 ;;
+        --wait)    WAIT=${1:-0}; [ $# -gt 0 ] && shift ;;
+        --wait=*)  WAIT=${a#*=} ;;
+        phone|pc|both) WANT=$a ;;
+        *)         printf 'pcaddr: unexpected argument: %s\n' "$a" >&2; exit 64 ;;
+    esac
+done
+
+iface() {
+    local i
+    for i in "${IFACES[@]}"; do
+        [ -e "/sys/class/net/$i" ] && { printf '%s' "$i"; return 0; }
+    done
+    return 1
+}
+
+# Every IPv4 address on the link, one per line.
+addrs() {
+    ip -4 -o addr show dev "$1" 2>/dev/null | awk '{print $4}' | cut -d/ -f1
+}
+
+# Every IPv4 neighbour the kernel knows on the link, one per line.
+neighbours() {
+    ip -4 neigh show dev "$1" 2>/dev/null |
+        awk '$NF != "FAILED" && $1 !~ /^169\.254\./ {print $1}'
+}
+
+# The /24 a dotted quad belongs to.
+net24() { printf '%s.0/24' "${1%.*}"; }
+
+in_net() { [ "$(net24 "$1")" = "$(net24 "$2")" ]; }
+
+resolve() {
+    local i ph pc best
+    i=$(iface) || return 1
+    mapfile -t ph < <(addrs "$i")
+    [ ${#ph[@]} -gt 0 ] || return 1
+    mapfile -t pc < <(neighbours "$i")
+
+    # Prefer the phone address that shares a /24 with a live neighbour: the PC
+    # and the phone are on the same subnet by construction, because the phone is
+    # that subnet's DHCP server.
+    best=${ph[0]}
+    local cand peer
+    for cand in "${ph[@]}"; do
+        for peer in "${pc[@]:-}"; do
+            [ -n "$peer" ] || continue
+            if in_net "$cand" "$peer"; then best=$cand; break 2; fi
+        done
+    done
+    PHONE=$best
+    PC=
+    for peer in "${pc[@]:-}"; do
+        [ -n "$peer" ] || continue
+        [ "$peer" = "$PHONE" ] && continue
+        PC=$peer
+        in_net "$peer" "$PHONE" && break
+    done
+    [ -n "$PHONE" ] || return 1
+    [ "$WANT" = phone ] || [ -n "$PC" ] || return 1
+    IFACE=$i
+    return 0
+}
+
+deadline=$((SECONDS + WAIT))
+while :; do
+    if resolve; then break; fi
+    if [ "$SECONDS" -ge "$deadline" ]; then
+        printf 'pcaddr: no USB link address found' >&2
+        [ "$WANT" = pc ] && printf ' (no PC neighbour yet - the host has not spoken on this link)' >&2
+        printf '\n' >&2
+        exit 1
+    fi
+    sleep 1
+done
+
+if [ "$JSON" = 1 ]; then
+    printf '{"iface":"%s","phone":"%s","pc":"%s"}\n' "$IFACE" "$PHONE" "${PC:-}"
+    exit 0
+fi
+case $WANT in
+    phone) printf '%s\n' "$PHONE" ;;
+    pc)    printf '%s\n' "$PC" ;;
+    both)  printf 'phone %s\npc %s\n' "$PHONE" "${PC:-none}" ;;
+esac

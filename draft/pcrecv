@@ -1,0 +1,232 @@
+#!/usr/bin/env python3
+# pcrecv - phone-side listener for files pushed by the PC.
+#
+# One TCP socket bound to IPv4 (resolved at runtime, never
+# hardcoded). Every connection carries exactly one record:
+#
+#   header line 1, terminated by \n:   PCPUSH1 <tag> <filename> <bytes> <sha256hex>
+#   payload:                          <bytes> raw bytes
+#
+# Demultiplexing is by tag:
+#   pcedit         -> destination recorded in ~/.local/state/pcedit/state.json
+#                     (the same file pcedit's `receive` uses); verified sha256
+#                     on arrival
+#   <other tag>    -> destination dir from ~/.config/pcrecv/targets.conf
+#                     (line format: "tag /abs/path"; "#" comments allowed)
+#   (no match)     -> refused, logged, connection closed with "ERR unknown tag"
+#
+# Response line: "OK <sha256hex>\n" on success, "ERR <reason>\n" on failure.
+# The sender can trust the response.
+#
+# Usage:
+#   pcrecv start              start the daemon (identity; pidfile + log)
+#   pcrecv stop               stop the daemon
+#   pcrecv status             report whether running and what's configured
+#   pcrecv -h
+#
+# State: ~/.local/state/pcrecv/{pid,log}   drop config: ~/.config/pcrecv/targets.conf
+import os, signal, socket, sys, threading, hashlib, json, time, subprocess
+
+state = os.path.join(os.environ.get('XDG_STATE_HOME', os.path.expanduser('~/.local/state')), 'pcrecv')
+os.makedirs(state, exist_ok=True)
+cfg_dir = os.path.expanduser('~/.config/pcrecv')
+os.makedirs(cfg_dir, exist_ok=True)
+targets_conf = os.path.join(cfg_dir, 'targets.conf')
+pcedit_state = os.path.join(os.environ.get('XDG_STATE_HOME', os.path.expanduser('~/.local/state')), 'pcedit', 'state.json')
+
+def pidfile(): return os.path.join(state, 'pid')
+def logf(m):
+    with open(os.path.join(state, 'log'), 'a') as f: f.write(f'{time.strftime("%Y-%m-%dT%H:%M:%S%z")} {m}\n')
+def err(m):
+    print(f'pcrecv: {m}', file=sys.stderr)
+def read_pid():
+    try: return int(open(pidfile()).read().strip())
+    except (OSError, ValueError): return None
+def alive(pid):
+    try: os.kill(pid, 0); return True
+    except OSError: return False
+
+def load_targets():
+    targets = {}
+    try:
+        with open(targets_conf) as f:
+            for raw in f:
+                t = raw.strip()
+                if not t or t.startswith('#'): continue
+                parts = t.split(None, 1)
+                if len(parts) != 2:
+                    logf(f'targets.conf: ignoring malformed line: {t}'); continue
+                tag, path = parts
+                targets[tag] = os.path.expanduser(path.strip())
+    except FileNotFoundError:
+        pass
+    # baked-in defaults (used only when the tag is present but not configured)
+    if 'default' not in targets:
+        targets['default'] = os.path.join(state, 'default-drop')
+    os.makedirs(targets['default'], exist_ok=True)
+    return targets
+
+def rndis_ip():
+    try:
+        out = subprocess_run(['ip', '-4', '-o', 'addr', 'show', 'dev', 'rndis0'])
+    except Exception as e:
+        return None
+    for tok in out.split():
+        if '/' in tok and tok.count('.') == 3:
+            return tok.split('/')[0]
+    return None
+
+def subprocess_run(cmd):
+    import subprocess
+    return subprocess.check_output(cmd, text=True)
+
+def safe_write(dest_path, data):
+    os.makedirs(os.path.dirname(dest_path), exist_ok=True)
+    tmp = dest_path + '.pcrecv.tmp'
+    with open(tmp, 'wb') as f:
+        f.write(data)
+    os.replace(tmp, dest_path)
+
+def handle(conn, targets):
+    try:
+        conn.settimeout(30)
+        buf = b''
+        while b'\n' not in buf and len(buf) < 4096:
+            chunk = conn.recv(4096 - len(buf))
+            if not chunk:
+                conn.sendall(b'ERR missing header\n'); return
+            buf += chunk
+        line, rest = buf.split(b'\n', 1)
+        parts = line.decode('utf-8', 'replace').split()
+        if len(parts) < 4 or parts[0] != 'PCPUSH1':
+            conn.sendall(b'ERR bad record header\n'); logf(f'rejected header: {line!r}'); return
+        _, tag, fname, nb = parts[:4]
+        want_sha = parts[4] if len(parts) > 4 else None
+        try:
+            size = int(nb)
+        except ValueError:
+            conn.sendall(b'ERR bad byte count\n'); return
+        if '/' in fname or '\\' in fname or fname.startswith('.') or fname == '':
+            conn.sendall(b'ERR unsafe filename\n'); logf(f'rejected unsafe filename {fname!r}'); return
+        body = rest
+        while len(body) < size:
+            chunk = conn.recv(min(65536, size - len(body)))
+            if not chunk:
+                conn.sendall(b'ERR short payload\n'); return
+            body += chunk
+        sha = hashlib.sha256(body).hexdigest()
+        if want_sha and sha != want_sha:
+            conn.sendall(f'ERR sha256 mismatch got {sha}\n'.encode()); logf(f'sha256 mismatch from {tag} on {fname}'); return
+        if tag == 'pcedit':
+            try:
+                d = json.load(open(pcedit_state))
+            except Exception:
+                conn.sendall(b'ERR pcedit state unreadable\n'); logf('pcedit state unreadable'); return
+            dest = None
+            for k, v in d.items():
+                if k == fname:
+                    dest = v.get('local'); break
+            if not dest:
+                conn.sendall(b'ERR pcedit: no recorded destination for ' + fname.encode() + b'\n')
+                logf(f'pcedit: no recorded dest for {fname}'); return
+            safe_write(dest, body)
+            logf(f'pcedit delivered {fname} ({size} B) -> {dest}')
+            msg = f'PC pushed {fname} ({size} B) -> {dest}'
+            try:
+                subprocess_run(['mdnotif', '-t', 'pcedit delivered', msg])
+            except Exception as e:
+                logf(f'mdnotif failed: {e}')
+        else:
+            dest_dir = targets.get(tag)
+            if not dest_dir:
+                conn.sendall(f'ERR unknown tag {tag}\n'.encode()); logf(f'unknown tag {tag}'); return
+            dest = os.path.join(dest_dir, fname)
+            safe_write(dest, body)
+            logf(f'{tag} delivered {fname} ({size} B) -> {dest}')
+            try:
+                subprocess_run(['mdnotif', '-t', f'{tag} delivered', f'PC pushed {fname} ({size} B)'])
+            except Exception as e:
+                logf(f'mdnotif failed: {e}')
+        conn.sendall(f'OK {sha}\n'.encode())
+    except socket.timeout:
+        try: conn.sendall(b'ERR timeout\n')
+        except OSError: pass
+    except Exception as e:
+        logf(f'handler error: {e}')
+        try: conn.sendall(f'ERR server: {e}\n'.encode())
+        except OSError: pass
+    finally:
+        try: conn.close()
+        except OSError: pass
+
+def rndis_serve():
+    ip = rndis_ip()
+    if not ip:
+        print('pcrecv: rndis0 has no IPv4', file=sys.stderr); sys.exit(65)
+    srv = socket.socket(socket.AF_INET)
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        srv.bind((ip, 9123))
+    except OSError as e:
+        print(f'pcrecv: cannot bind {ip}:9123: {e.strerror}', file=sys.stderr); sys.exit(65)
+    srv.listen(16)
+    targets = load_targets()
+    print(f'pcrecv: listening on {ip}:9123; targets {list(targets)}', flush=True)
+    while True:
+        c, addr = srv.accept()
+        threading.Thread(target=handle, args=(c, targets), daemon=True).start()
+
+def start():
+    pid = read_pid()
+    if pid and alive(pid):
+        print(f'pcrecv: already running (pid {pid})'); return
+    if not rndis_ip():
+        print('pcrecv: rndis0 has no IPv4', file=sys.stderr); sys.exit(65)
+    lf = open(os.path.join(state, 'log'), 'ab')
+    child = subprocess.Popen([sys.executable, os.path.abspath(__file__), 'serve'],
+                             stdout=lf, stderr=subprocess.STDOUT, start_new_session=True)
+    with open(pidfile(), 'w') as f:
+        f.write(str(child.pid))
+    time.sleep(0.5)
+    if alive(child.pid):
+        print(f'pcrecv: listening on rndis0:9123 (pid {child.pid})')
+    else:
+        print('pcrecv: FAILED to start (see ~/.local/state/pcrecv/log)', file=sys.stderr); sys.exit(65)
+
+def stop():
+    pid = read_pid()
+    if not pid:
+        print('pcrecv: not running'); return
+    if alive(pid):
+        os.kill(pid, signal.SIGTERM)
+        print(f'pcrecv: stopped (pid {pid})')
+    else:
+        print(f'pcrecv: was already dead (pid {pid})')
+    try: os.remove(pidfile())
+    except OSError: pass
+
+def status():
+    pid = read_pid()
+    ok = pid and alive(pid)
+    print(f'pcrecv: {"running" if ok else "not running"}' + (f' (pid {pid})' if pid else ''))
+    try:
+        t = load_targets()
+        print(f'pcrecv: targets: {dict(t)}')
+    except Exception as e:
+        print(f'pcrecv: targets unreadable: {e}')
+    sys.exit(0 if ok else 1)
+
+if __name__ == '__main__':
+    args = sys.argv[1:]
+    if not args or args[0] in ('-h', '--help'):
+        print(__doc__.strip()); sys.exit(0)
+    if args[0] == 'serve':
+        rndis_serve(); sys.exit(0)
+    if args[0] == 'start':
+        start()
+    elif args[0] == 'stop':
+        stop()
+    elif args[0] == 'status':
+        status()
+    else:
+        print(f'pcrecv: unknown command {args[0]}', file=sys.stderr); sys.exit(64)

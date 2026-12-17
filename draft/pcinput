@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# pcinput - drive the PC's mouse and keyboard over the USB/RNDIS link.
+#
+# Mirror of pcshot's shape. Everything goes through pcrun to the raw
+# PowerShell 5.1 pcinput.ps1 on the PC. Arguments cross the shell layers
+# base64-encoded (the cmd.exe /c path butchers punctuation).
+#
+# Usage:
+#   pcinput launch                        # start FreeTube on the PC
+#   pcinput focus                         # bring FreeTube to the foreground
+#   pcinput where                         # JSON screen rect of FreeTube window
+#   pcinput move X Y                      # move cursor to screen coords
+#   pcinput click [X Y]                    # left click at coords, or in place
+#   pcinput dclick [X Y]
+#   pcinput rclick [X Y]
+#   pcinput drag X1 Y1 X2 Y2
+#   pcinput key '{ENTER}'                  # SendKeys spec ({ENTER}, ^a, {TAB}, {F5} ...)
+#   pcinput type 'text'                    # types literal text
+#   pcinput -h
+#
+# Examples:
+#   pcinput launch && sleep 3 && pcshot
+#   pcinput click 860 420 && pcinput type 'second reality'
+#   pcinput key '{ENTER}'
+set -euo pipefail
+PATH=/usr/local/bin:$PATH
+
+usage() { awk 'NR>1 && /^#/ { sub(/^# ?/, ""); print; next } NR>1 { exit }' "$0"; exit "${1:-0}"; }
+[ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ] && usage 0
+[ $# -ge 1 ] || usage 64
+
+cmd=$1; shift
+remote_dir='C:\Users\USER\Downloads\dlltest'
+remote="$remote_dir\\pcinput.ps1"
+
+case "$cmd" in
+    launch|focus|where|move|click|dclick|rclick|drag|key|type) ;;
+    *) printf 'pcinput: unknown subcommand %q\n' "$cmd" >&2; exit 64 ;;
+esac
+
+args=()
+for a in "$@"; do args+=("$(printf '%s' "$a" | base64 -w 0)"); done
+if [ ${#args[@]} -gt 0 ]; then
+    argstr=$(printf ' %s' "${args[@]}")
+    argstr=${argstr# }
+    timeout 40 pcrun -t 30 "powershell -NoProfile -ExecutionPolicy Bypass -File $remote $cmd -B64$argstr" 2>&1 | tail -6
+else
+    timeout 40 pcrun -t 30 "powershell -NoProfile -ExecutionPolicy Bypass -File $remote $cmd" 2>&1 | tail -6
+fi
