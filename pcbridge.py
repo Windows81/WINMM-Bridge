@@ -85,7 +85,8 @@ class Bridge:
                 while True:
                     try:
                         conn, _ = s.accept()
-                        threading.Thread(target=self.accept_helper, args=(conn,), daemon=True).start()
+                        threading.Thread(target=self.accept_helper, args=(
+                            conn,), daemon=True).start()
                     except Exception as e:
                         log('accept error: ' + str(e))
             except Exception as e:
@@ -153,7 +154,8 @@ class Bridge:
         while True:
             try:
                 conn, _ = s.accept()
-                threading.Thread(target=self.handle_cli, args=(conn,), daemon=True).start()
+                threading.Thread(target=self.handle_cli,
+                                 args=(conn,), daemon=True).start()
             except Exception as e:
                 log('cli accept error: ' + str(e))
                 time.sleep(0.2)

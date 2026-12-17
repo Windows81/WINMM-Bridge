@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
-import base64, os, sys
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pcrun
+import base64
+import os
+import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 PREAMBLE = ("Add-Type @\"\nusing System; using System.Runtime.InteropServices;\n"
             "public class M {\n"
             "  [DllImport(\"user32.dll\")] public static extern bool SetCursorPos(int x,int y);\n"
             "  [DllImport(\"user32.dll\")] public static extern void mouse_event(uint f,int x,int y,uint d,UIntPtr e);\n"
             "}\n\"@\n")
+
 
 def ps_for(action, args):
     if action == "move":
@@ -32,12 +35,17 @@ def ps_for(action, args):
         return f"(New-Object -ComObject WScript.Shell).AppActivate('{args[0].replace(chr(39), chr(39)*2)}')"
     return ""
 
+
 def main():
     if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
-        print("pcinput move X Y | click [X Y] | type 'text' | key '{ENTER}' | where"); return 0
-    action = sys.argv[1]; args = sys.argv[2:]
-    if action not in ("launch","focus","where","move","click","dclick","rclick","drag","key","type"):
-        print(f"pcinput: unknown {action}", file=sys.stderr); return 64
+        print(
+            "pcinput move X Y | click [X Y] | type 'text' | key '{ENTER}' | where")
+        return 0
+    action = sys.argv[1]
+    args = sys.argv[2:]
+    if action not in ("launch", "focus", "where", "move", "click", "dclick", "rclick", "drag", "key", "type"):
+        print(f"pcinput: unknown {action}", file=sys.stderr)
+        return 64
     if action == "dclick":
         body = (f"if ({len(args)} -ge 2) {{ [M]::SetCursorPos({args[0]},{args[1]}) }}; "
                 "[M]::mouse_event(2,0,0,0,[UIntPtr]::Zero); [M]::mouse_event(4,0,0,0,[UIntPtr]::Zero); "
@@ -47,11 +55,14 @@ def main():
     script = PREAMBLE + body
     enc = base64.b64encode(script.encode("utf-16-le")).decode()
     try:
-        out = pcrun.run("powershell -NoProfile -NonInteractive -EncodedCommand " + enc, 30)
+        out = pcrun.run(
+            "powershell -NoProfile -NonInteractive -EncodedCommand " + enc, 30)
     except RuntimeError as e:
-        sys.stderr.write("pcinput: " + str(e) + "\n"); return 1
+        sys.stderr.write("pcinput: " + str(e) + "\n")
+        return 1
     print(out)
     return 0
+
 
 if __name__ == "__main__":
     sys.exit(main())
