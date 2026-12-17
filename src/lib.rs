@@ -102,8 +102,13 @@ fn bridge_session() {
     // Serve commands
     let mut cmd = vec![0u8; 0x1000000];
     loop {
-        let size = stream.read(&mut cmd);
-        let cmd_str = String::from_utf8_lossy(&cmd).into_owned();
+        let size = match stream.read(&mut cmd) {
+            Ok(0) => return,
+            Ok(n) => n,
+            Err(_) => return,
+        };
+        let cmd_str = String::from_utf8_lossy(&cmd[..size]).into_owned();
+        let cmd_str = cmd_str.trim_end_matches(['\r', '\n']).to_string();
 
         let reply = run_and_reply_command(cmd_str);
         if !send_all(&mut stream, reply.as_bytes()) {
