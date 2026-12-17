@@ -33,6 +33,26 @@ def recv_line(conn, timeout=12):
     return buf.decode('utf-8', 'replace').strip()
 
 
+def recv_all(conn, timeout=5, idle=0.3):
+    """Read whatever the helper sends (no trailing newline in the new protocol)."""
+    conn.settimeout(timeout)
+    buf = b''
+    try:
+        while True:
+            part = conn.recv(65536)
+            if not part:
+                break
+            buf += part
+            conn.settimeout(idle)
+    except socket.timeout:
+        pass
+    except Exception:
+        pass
+    if not buf:
+        return None
+    return buf.decode('utf-8', 'replace').strip()
+
+
 class Bridge:
     def __init__(self):
         self.lock = threading.Lock()
@@ -92,7 +112,7 @@ class Bridge:
                     try:
                         helper.settimeout(30)
                         helper.sendall((line + '\n').encode())
-                        got = recv_line(helper, 30)
+                        got = recv_all(helper)
                         if got is None:
                             if self.helper is helper:
                                 self.helper = None
