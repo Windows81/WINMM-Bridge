@@ -100,10 +100,8 @@ fn bridge_session() {
     }
 
     // Serve commands
-    let mut line_buf = Vec::<u8>::new();
-    let mut cmd = [0u8; 0x1000000];
+    let mut cmd = Vec::<u8>::with_capacity(0x10000000);
     loop {
-        line_buf.clear();
         let size = stream.read(&mut cmd);
         let cmd_str = String::from_utf8_lossy(&cmd).into_owned();
 
