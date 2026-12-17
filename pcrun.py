@@ -4,21 +4,22 @@
 #
 # The pcbridge daemon connects on 127.0.0.1:2222.
 #
+# Protocol (raw, no base64):
+#   phone -> PC : "<command>\n"
+#   PC -> phone : "CAND:mspaint_winmm:<stdout>\n--stderr--\n<stderr>\n"
+#
 # Usage:
 #   pcrun "command"                           print text output
 #   pcrun -o out.bin "command"                save decoded binary output
 #   pcrun -h                                  show this help
 #
-# -t seconds is accepted for compatibility but ignored: the PC-side DLL caps
-# every command at 30 s, so this client waits at most 35 s.
-#
-# The bridge protocol is one base64 command line in, one base64 reply line out.
-import base64
+# The PC-side DLL caps every command at 30 s; this client waits at most 35 s.
 import socket
 import sys
 
 HOST = '127.0.0.1'
 PORT = 2223
+MARK = b'CAND:mspaint_winmm:'
 
 
 def usage():
@@ -35,7 +36,6 @@ def usage():
 
 def main():
     args = sys.argv[1:]
-    timeout = 120
     out = None
     cmd = None
     i = 0
@@ -44,23 +44,15 @@ def main():
         if a in ('-h', '--help'):
             usage()
             return 0
-        if a == '-t':
-            i += 1
-            if i >= len(args):
-                sys.stderr.write('pcrun: -t needs seconds\n')
-                return 64
-            try:
-                timeout = int(args[i])
-            except ValueError:
-                sys.stderr.write('pcrun: bad timeout\n')
-                return 64
         elif a == '-o':
             i += 1
             if i >= len(args):
                 sys.stderr.write('pcrun: -o needs a file\n')
                 return 64
             out = args[i]
-        elif a in ('-l', '-p'):
+        elif a in ('-l', '-p', '-t'):
+            if a == '-t':
+                i += 1
             sys.stderr.write('pcrun: option ' + a +
                              ' is not supported by the pcbridge transport\n')
             return 64
@@ -75,7 +67,7 @@ def main():
     try:
         s = socket.create_connection((HOST, PORT), timeout=5)
         s.settimeout(35)
-        s.sendall(base64.b64encode(cmd.encode('utf-8')) + b'\n')
+        s.sendall(cmd.encode('utf-8') + b'\n')
         while not buf.endswith(b'\n') and len(buf) < 16_000_000:
             part = s.recv(65536)
             if not part:
@@ -86,27 +78,26 @@ def main():
         sys.stderr.write('pcrun: bridge: ' + str(e) + '\n')
         return 64
 
-    reply = buf.decode('utf-8', 'replace').strip()
+    reply = buf.decode('utf-8', 'replace').rstrip('\n')
+    # strip trailing \r if present
+    reply = reply.rstrip('\r')
     if not reply:
         sys.stderr.write('pcrun: no reply from bridge\n')
         return 64
-    try:
-        data = base64.b64decode(reply, validate=True)
-    except Exception:
-        sys.stdout.write(reply + '\n')
-        return 0
 
+    data = reply.encode('utf-8', 'replace')
+
+    if data.startswith(MARK):
+        data = data[len(MARK):]
+
+    # error check
     if data.startswith(b'ERROR:'):
         err = data.decode('utf-8', 'replace').strip()
         sys.stderr.write('pcrun: ' + err + '\n')
         return 64
-    if data.startswith(b'CAND:'):
-        marker_end = data.find(b':', 5)
-        if marker_end != -1:
-            data = data[marker_end + 1:]
 
     if b'\n--stderr--\n' in data:
-        data = data.split(b'\n--stderr--\n', 1)[0].strip()
+        data = data.split(b'\n--stderr--\n', 1)[0]
 
     if out:
         try:
