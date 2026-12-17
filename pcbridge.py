@@ -2,8 +2,8 @@
 # pcbridge - two-way command bridge over plain IP (phone side).
 # Usage: pcbridge start|stop|status|help
 #   start  : launch the bridge daemon in the background
-#   stop   : stop the daemon and the helper HTTP server by exact pid files
-#   status : show helper/CLI/http listener state
+#   stop   : stop the daemon by exact pid file
+#   status : show helper/CLI listener state
 import os
 import sys
 import socket
@@ -65,8 +65,7 @@ class Bridge:
                 while True:
                     try:
                         conn, _ = s.accept()
-                        threading.Thread(target=self.accept_helper, args=(
-                            conn,), daemon=True).start()
+                        threading.Thread(target=self.accept_helper, args=(conn,), daemon=True).start()
                     except Exception as e:
                         log('accept error: ' + str(e))
             except Exception as e:
@@ -91,10 +90,6 @@ class Bridge:
                         reply = 'ERROR: PC helper offline'
                         break
                     try:
-                        # The shim kills a hung command at 12 s and only then
-                        # sends its TIMEOUT line, so this wait must outlast 12 s
-                        # or the reply always loses the race and the caller sees
-                        # a client-side timeout instead of the TIMEOUT text.
                         helper.settimeout(30)
                         helper.sendall((line + '\n').encode())
                         got = recv_line(helper, 30)
@@ -102,10 +97,6 @@ class Bridge:
                             if self.helper is helper:
                                 self.helper = None
                                 self.gen += 1
-                            # Close the socket, not only the slot. The shim sits
-                            # in recv on this connection and never learns the
-                            # phone gave up, so without the close the bridge
-                            # stays dead until mspaint restarts.
                             try:
                                 helper.close()
                             except Exception:
@@ -113,24 +104,19 @@ class Bridge:
                             reply = 'ERROR: helper disconnected'
                         else:
                             reply = got
-
                     except Exception as e:
                         if self.helper is helper:
                             self.helper = None
                             self.gen += 1
-                        # Same reason as above: a timed-out helper is a stuck
-                        # helper, and the close is what makes the shim reconnect.
                         try:
                             helper.close()
                         except Exception:
                             pass
                         reply = 'ERROR: ' + str(e)
-
                 if reply and not reply.startswith('ERROR: helper disconnected'):
                     break
                 time.sleep(0.1)
             conn.sendall((reply + '\n').encode())
-
         except Exception as e:
             try:
                 conn.sendall(('ERROR: ' + str(e) + '\n').encode())
@@ -147,10 +133,7 @@ class Bridge:
         while True:
             try:
                 conn, _ = s.accept()
-                threading.Thread(
-                    target=self.handle_cli,
-                    args=(conn,), daemon=True,
-                ).start()
+                threading.Thread(target=self.handle_cli, args=(conn,), daemon=True).start()
             except Exception as e:
                 log('cli accept error: ' + str(e))
                 time.sleep(0.2)
@@ -182,7 +165,6 @@ def start():
     os.dup2(fd, 1)
     os.dup2(fd, 2)
     b = Bridge()
-
     threading.Thread(target=b.serve_helpers, daemon=True).start()
     b.serve_cli()
 

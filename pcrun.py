@@ -47,34 +47,34 @@ def main():
         if a == '-t':
             i += 1
             if i >= len(args):
-                sys.stderr.write('pcrun: -t needs seconds')
+                sys.stderr.write('pcrun: -t needs seconds\n')
                 return 64
             try:
                 timeout = int(args[i])
             except ValueError:
-                sys.stderr.write('pcrun: bad timeout')
+                sys.stderr.write('pcrun: bad timeout\n')
                 return 64
         elif a == '-o':
             i += 1
             if i >= len(args):
-                sys.stderr.write('pcrun: -o needs a file')
+                sys.stderr.write('pcrun: -o needs a file\n')
                 return 64
             out = args[i]
         elif a in ('-l', '-p'):
             sys.stderr.write('pcrun: option ' + a +
-                             ' is not supported by the pcbridge transport')
+                             ' is not supported by the pcbridge transport\n')
             return 64
         else:
             cmd = a
         i += 1
     if cmd is None:
-        sys.stderr.write('pcrun: missing command')
+        sys.stderr.write('pcrun: missing command\n')
         return 64
 
     buf = b''
     try:
         s = socket.create_connection((HOST, PORT), timeout=5)
-        s.settimeout(timeout)
+        s.settimeout(35)
         s.sendall(base64.b64encode(cmd.encode('utf-8')) + b'\n')
         while not buf.endswith(b'\n') and len(buf) < 16_000_000:
             part = s.recv(65536)
@@ -83,12 +83,12 @@ def main():
             buf += part
         s.close()
     except Exception as e:
-        sys.stderr.write('pcrun: bridge: ' + str(e))
+        sys.stderr.write('pcrun: bridge: ' + str(e) + '\n')
         return 64
 
     reply = buf.decode('utf-8', 'replace').strip()
     if not reply:
-        sys.stderr.write('pcrun: no reply from bridge')
+        sys.stderr.write('pcrun: no reply from bridge\n')
         return 64
     try:
         data = base64.b64decode(reply, validate=True)
@@ -98,7 +98,7 @@ def main():
 
     if data.startswith(b'ERROR:'):
         err = data.decode('utf-8', 'replace').strip()
-        sys.stderr.write('pcrun: ' + err)
+        sys.stderr.write('pcrun: ' + err + '\n')
         return 64
     if data.startswith(b'CAND:'):
         marker_end = data.find(b':', 5)
@@ -113,7 +113,7 @@ def main():
             with open(out, 'wb') as f:
                 f.write(data)
         except OSError as e:
-            sys.stderr.write('pcrun: write ' + out + ': ' + str(e))
+            sys.stderr.write('pcrun: write ' + out + ': ' + str(e) + '\n')
             return 64
     else:
         sys.stdout.write(data.decode('utf-8', 'replace'))
