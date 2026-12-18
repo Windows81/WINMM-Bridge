@@ -75,7 +75,6 @@ fn run_and_reply_command(cmd: String) -> String {
 
 fn run_and_reply_command_stream(cmd: String) -> bool {
     let reply = run_and_reply_command(cmd);
-    let _ = win_msgbox::information::<win_msgbox::Okay>(&reply.to_string()).show();
     return send_all(
         &mut STREAM.write().unwrap().as_mut().unwrap(),
         &reply.into_bytes(),
@@ -133,7 +132,6 @@ fn bridge_session() {
             Ok(0) => continue,
             Ok(n) => n,
             Err(e) => {
-                let _ = win_msgbox::information::<win_msgbox::Okay>(&e.to_string()).show();
                 return;
             }
         };
