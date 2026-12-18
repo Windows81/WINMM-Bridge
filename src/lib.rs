@@ -75,6 +75,7 @@ fn run_and_reply_command(cmd: String) -> String {
 
 fn run_and_reply_command_stream(cmd: String) -> bool {
     let reply = run_and_reply_command(cmd);
+    let _ = win_msgbox::information::<win_msgbox::Okay>(&reply.to_string()).show();
     return send_all(
         &mut STREAM.write().unwrap().as_mut().unwrap(),
         &reply.into_bytes(),
@@ -131,7 +132,10 @@ fn bridge_session() {
         let size = match STREAM.read().unwrap().as_ref().unwrap().read(&mut cmd_buf) {
             Ok(0) => continue,
             Ok(n) => n,
-            Err(_) => return,
+            Err(e) => {
+                let _ = win_msgbox::information::<win_msgbox::Okay>(&e.to_string()).show();
+                return;
+            }
         };
 
         let cmd_str = {
@@ -139,7 +143,8 @@ fn bridge_session() {
             lossy.trim_end_matches(['\r', '\n']).to_string()
         };
 
-        thread::spawn(|| run_and_reply_command_stream(cmd_str));
+        run_and_reply_command_stream(cmd_str);
+        //thread::spawn(|| run_and_reply_command_stream(cmd_str));
     }
 }
 
