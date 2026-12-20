@@ -16,7 +16,7 @@ import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 
 const NAME = "pcbridge-mcp";
-const VERSION = "1.0.0";
+const VERSION = "1.1.0";
 const HOST = process.env.PCBRIDGE_HOST || "127.0.0.1";
 const PORT = Number(process.env.PCBRIDGE_CLI_PORT || 2223);
 const HELPER_PORT = Number(process.env.PCBRIDGE_HELPER_PORT || 2222);
@@ -78,7 +78,7 @@ async function pcRun(command, outPath) {
     throw new Error(data.toString("utf8").trim());
   }
 
-  const marker = Buffer.from("\n--stderr--\n");
+  const marker = Buffer.from("--stderr--");
   const mi = data.indexOf(marker);
   if (mi !== -1) data = data.slice(0, mi);
 
@@ -139,12 +139,12 @@ const noArgs = { type: "object", properties: {}, additionalProperties: false };
 const TOOLS = [
   {
     name: "pcbridge_run",
-    description: "Run a shell command on the Windows PC through the pcbridge helper and return its output. The PC-side DLL caps every command at 30 s; for longer work launch it detached (pclong-style) and read the result file. Output over ~16 MB is truncated by the bridge.",
+    description: "Run a command on the Windows PC through the pcbridge helper and return its output. Commands are split with shlex and executed directly (not via cmd.exe), so use full binary names (powershell, cmd /c, hostname). The PC-side DLL caps every command at 30 s. Output over ~16 MB is truncated by the bridge.",
     inputSchema: {
       type: "object",
       properties: {
-        command: { type: "string", description: "The command line to execute on the PC (passed to cmd.exe /c by the helper)." },
-        out: { type: "string", description: "Optional phone-side file path to write the raw decoded bytes to instead of returning text (for binary output)." },
+        command: { type: "string", description: "The command line to execute on the PC. Split by shlex into binary + args; shell builtins and pipes are not supported unless invoked via cmd /c." },
+        out: { type: "string", description: "Optional phone-side file path to write the raw reply bytes to instead of returning text (for binary output)." },
       },
       required: ["command"],
       additionalProperties: false,
