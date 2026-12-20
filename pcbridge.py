@@ -19,7 +19,7 @@ TOKEN = 'ocbridge-lab-2026'
 
 
 def log(msg):
-    print('pcbridge: ' + str(msg), file=open('/tmp/opencode/diag.log','a'))
+    print('pcbridge: ' + str(msg), file=sys.stderr)
 
 
 def recv_line(conn, timeout=12):
@@ -61,7 +61,6 @@ class Bridge:
 
     def accept_helper(self, conn):
         line = recv_line(conn, 5)
-        log('received: ' + repr(line))
         if line != TOKEN:
             log('helper rejected bad token')
             conn.close()
