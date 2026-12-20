@@ -138,7 +138,7 @@ function pcStop() {
 
 function pcGet(remote, dest, force) {
   const args = [path.join(REPO, "pcget.py")];
-  if (force) args.unshift("--force");
+  if (force) args.push("--force");
   args.push(remote);
   if (dest) args.push(dest);
   try {
