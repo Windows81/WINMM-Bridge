@@ -55,7 +55,7 @@ function sendLine(command) {
       if (buf && !buf.includes("\n")) resolve(buf);
     });
     sock.on("error", (e) => reject(e));
-    sock.setTimeout(40000, () => {
+    sock.setTimeout(300000, () => {
       try { sock.destroy(new Error("timeout")); } catch {}
       reject(new Error("timeout waiting for bridge reply"));
     });

@@ -19,7 +19,7 @@ TOKEN = 'ocbridge-lab-2026'
 
 
 def log(msg):
-    print('pcbridge: ' + str(msg), file=sys.stderr)
+    print('pcbridge: ' + str(msg), file=open('/tmp/opencode/diag.log','a'))
 
 
 def recv_line(conn, timeout=12):
@@ -33,7 +33,7 @@ def recv_line(conn, timeout=12):
     return buf.decode('utf-8', 'replace').strip()
 
 
-def recv_all(conn, timeout=5, idle=0.3):
+def recv_all(conn, timeout=300, idle=0.3):
     """Read whatever the helper sends (no trailing newline in the new protocol)."""
     conn.settimeout(timeout)
     buf = b''
@@ -61,6 +61,7 @@ class Bridge:
 
     def accept_helper(self, conn):
         line = recv_line(conn, 5)
+        log('received: ' + repr(line))
         if line != TOKEN:
             log('helper rejected bad token')
             conn.close()
@@ -85,8 +86,7 @@ class Bridge:
                 while True:
                     try:
                         conn, _ = s.accept()
-                        threading.Thread(target=self.accept_helper, args=(
-                            conn,), daemon=True).start()
+                        threading.Thread(target=self.accept_helper, args=(conn,), daemon=True).start()
                     except Exception as e:
                         log('accept error: ' + str(e))
             except Exception as e:
@@ -154,8 +154,7 @@ class Bridge:
         while True:
             try:
                 conn, _ = s.accept()
-                threading.Thread(target=self.handle_cli,
-                                 args=(conn,), daemon=True).start()
+                threading.Thread(target=self.handle_cli, args=(conn,), daemon=True).start()
             except Exception as e:
                 log('cli accept error: ' + str(e))
                 time.sleep(0.2)
