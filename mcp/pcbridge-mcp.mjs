@@ -13,14 +13,16 @@
 
 import net from "node:net";
 import fs from "node:fs";
+import path from "node:path";
 import { execFileSync } from "node:child_process";
 
 const NAME = "pcbridge-mcp";
-const VERSION = "1.1.0";
+const VERSION = "1.2.0";
 const HOST = process.env.PCBRIDGE_HOST || "127.0.0.1";
 const PORT = Number(process.env.PCBRIDGE_CLI_PORT || 2223);
 const HELPER_PORT = Number(process.env.PCBRIDGE_HELPER_PORT || 2222);
 const BIN = process.env.PCBRIDGE_BIN || "/usr/local/bin/pcbridge";
+const REPO = process.env.PCBRIDGE_REPO || "/root/opencode-workspace/WINMM-Bridge";
 
 function portOpen(port, host = HOST, timeoutMs = 1500) {
   return new Promise((resolve) => {
@@ -134,6 +136,32 @@ function pcStop() {
   }
 }
 
+function pcGet(remote, dest, force) {
+  const args = [path.join(REPO, "pcget.py")];
+  if (force) args.unshift("--force");
+  args.push(remote);
+  if (dest) args.push(dest);
+  try {
+    const out = execFileSync("python3", args, { encoding: "utf8", timeout: 300000 });
+    return (out || "").trim() || "done";
+  } catch (e) {
+    throw new Error((e.stderr || e.message || "").trim() || "pcget failed");
+  }
+}
+
+function pcPut(src, dest, run, timeout) {
+  const args = [path.join(REPO, "pcput.py"), src];
+  if (dest) { args.push("-d", dest); }
+  if (run) { args.push("-r", run); }
+  if (timeout) { args.push("-t", String(timeout)); }
+  try {
+    const out = execFileSync("python3", args, { encoding: "utf8", timeout: 300000 });
+    return (out || "").trim() || "done";
+  } catch (e) {
+    throw new Error((e.stderr || e.message || "").trim() || "pcput failed");
+  }
+}
+
 const noArgs = { type: "object", properties: {}, additionalProperties: false };
 
 const TOOLS = [
@@ -165,6 +193,35 @@ const TOOLS = [
     description: "Stop the phone-side pcbridge daemon and HTTP helper by pid file.",
     inputSchema: noArgs,
   },
+  {
+    name: "pcbridge_get",
+    description: "Pull a file from the Windows PC to the phone via pcbridge. Verifies SHA-256. Files up to ~16 MB.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        remote: { type: "string", description: "Absolute path on the PC (e.g. C:\\\\Users\\\\USER\\\\file.txt)." },
+        dest: { type: "string", description: "Local destination path on the phone. Defaults to the file's basename." },
+        force: { type: "boolean", description: "Overwrite if dest exists." },
+      },
+      required: ["remote"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "pcbridge_put",
+    description: "Push a local file from the phone to the Windows PC via pcbridge. Verifies size on decode.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        src: { type: "string", description: "Local file path on the phone." },
+        dest: { type: "string", description: "Destination directory on the PC. Defaults to C:\\\\Users\\\\USER\\\\Downloads\\\\procmon." },
+        run: { type: "string", description: "Run the pushed file: 'powershell'/'pwsh' runs it as a PS1, otherwise the command prefix (e.g. 'py')." },
+        timeout: { type: "number", description: "Timeout in seconds for the run step (default 60)." },
+      },
+      required: ["src"],
+      additionalProperties: false,
+    },
+  },
 ];
 
 async function run(name, a = {}) {
@@ -172,6 +229,8 @@ async function run(name, a = {}) {
   if (name === "pcbridge_status") return await pcStatus();
   if (name === "pcbridge_start") return pcStart();
   if (name === "pcbridge_stop") return pcStop();
+  if (name === "pcbridge_get") return pcGet(a.remote, a.dest, a.force);
+  if (name === "pcbridge_put") return pcPut(a.src, a.dest, a.run, a.timeout);
   throw new Error(`unknown tool ${name}`);
 }
 
