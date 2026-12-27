@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
+import pcrun
 import base64
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import pcrun
 
 PREAMBLE = """Add-Type @"
 using System;
@@ -45,7 +45,8 @@ def ps_for(action, args):
 
 def main():
     if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
-        print("pcinput move X Y | click [X Y] | type 'text' | key '{ENTER}' | where")
+        print(
+            "pcinput move X Y | click [X Y] | type 'text' | key '{ENTER}' | where")
         return 0
     action = sys.argv[1]
     args = sys.argv[2:]
@@ -63,7 +64,8 @@ def main():
     script = PREAMBLE + body
     enc = base64.b64encode(script.encode("utf-16-le")).decode()
     try:
-        out = pcrun.run("powershell -NoProfile -NonInteractive -EncodedCommand " + enc, 30)
+        out = pcrun.run(
+            "powershell -NoProfile -NonInteractive -EncodedCommand " + enc, 30)
     except RuntimeError as e:
         sys.stderr.write("pcinput: " + str(e) + "\n")
         return 1
