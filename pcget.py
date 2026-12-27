@@ -4,8 +4,12 @@ import hashlib
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import pcrun
+
+
+def ps_enc(ps):
+    return base64.b64encode(ps.encode("utf-16-le")).decode()
 
 
 def main():
@@ -22,34 +26,36 @@ def main():
         print(f"pcget: {dest} exists; --force", file=sys.stderr)
         return 64
 
-    rq = remote.replace("'", "''")
-
-    meta_cmd = f"""powershell -NoProfile -Command "if (Test-Path -LiteralPath '{rq}') {{
-        $i = Get-Item -LiteralPath '{rq}'
-        'SIZE=' + $i.Length
-        'SHA=' + (Get-FileHash -Algorithm SHA256 -LiteralPath '{rq}').Hash.ToLower()
-    }} else {{
-        'MISSING=1'
-    }}" """
-
-    meta = pcrun.run(meta_cmd, 50)
+    ps_meta = f"""
+if (Test-Path -LiteralPath '{remote}') {{
+    $i = Get-Item -LiteralPath '{remote}'
+    'SIZE=' + $i.Length
+    'SHA=' + (Get-FileHash -Algorithm SHA256 -LiteralPath '{remote}').Hash.ToLower()
+}} else {{
+    'MISSING=1'
+}}
+"""
+    meta = pcrun.run("powershell -NoProfile -NonInteractive -EncodedCommand " + ps_enc(ps_meta), 50)
     if "MISSING=1" in meta:
         print(f"pcget: no such file: {remote}", file=sys.stderr)
         return 66
-
     size = sha_pc = None
     for line in meta.splitlines():
         if line.startswith("SIZE="):
             size = int(line[5:])
         elif line.startswith("SHA="):
             sha_pc = line[4:]
-    if size is None or sha_pc is None or size > 1048576:
+    if size is None or sha_pc is None or size > 16 * 1024 * 1024:
         print("pcget: bad size/hash", file=sys.stderr)
         return 65
 
-    body_cmd = f"""powershell -NoProfile -Command "$b = [IO.File]::ReadAllBytes('{rq}'); 'B64START'; [Convert]::ToBase64String($b); 'B64END'" """
-
-    raw = pcrun.run(body_cmd, 110)
+    ps_body = f"""
+$b = [IO.File]::ReadAllBytes('{remote}')
+'B64START'
+[Convert]::ToBase64String($b)
+'B64END'
+"""
+    raw = pcrun.run("powershell -NoProfile -NonInteractive -EncodedCommand " + ps_enc(ps_body), 110)
     lines = raw.replace("\r", "").split("\n")
     try:
         i0, i1 = lines.index("B64START"), lines.index("B64END")

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 import argparse, base64, gzip, os, sys
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import pcrun
 
 PS_ENC = lambda ps: base64.b64encode(ps.encode("utf-16-le")).decode()
