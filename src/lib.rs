@@ -179,6 +179,7 @@ fn bridge_session() {
                 });
             }
 
+            thread::sleep(Duration::from_millis(10));
             let mut lock = reply_result.lock().unwrap();
             if let Some(reply) = &*lock {
                 send_all(&mut stream, &reply);
