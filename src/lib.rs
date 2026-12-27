@@ -5,13 +5,13 @@
 #![cfg(windows)]
 use shlex;
 use std::ffi::c_void;
-use std::io::ErrorKind::TimedOut;
+use std::io::ErrorKind::WouldBlock;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::os::windows::process::CommandExt;
 use std::process::Command;
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use std::{fs, thread};
 
@@ -144,6 +144,7 @@ fn bridge_session() {
 
     // Configure stream parameters
     let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+    let _ = stream.set_nonblocking(true);
 
     // Greet
     if !send_all(&mut stream, b"ocbridge-lab-2026\n") {
@@ -158,11 +159,12 @@ fn bridge_session() {
         loop {
             // stream.read blocks until a new request is ready.
             let size = match stream.read(&mut cmd_buf) {
-                Err(e) if e.kind() == TimedOut => 0,
+                Err(e) if e.kind() == WouldBlock => 0,
                 Err(e) => {
                     eprintln!("{}", e);
                     return;
                 }
+                Ok(0) => return, // EOF, connection closed
                 Ok(n) => n,
             };
 
