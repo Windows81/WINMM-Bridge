@@ -103,9 +103,9 @@ fn run_and_reply_command(cmd: String) -> Vec<u8> {
     let reply = match output {
         Ok(o) => {
             let mut result: Vec<u8> = MARK.into();
-            result.extend(&o.stdout);
+            result.extend(o.stdout);
             result.extend(b"\n--stderr--\n");
-            result.extend(&o.stderr);
+            result.extend(o.stderr);
             result
         }
         Err(e) => format!("{}ERROR: {}", MARK, e).into(),
@@ -180,8 +180,9 @@ fn bridge_session() {
             }
 
             thread::sleep(Duration::from_millis(10));
-            let mut lock = reply_result.lock().unwrap();
-            if let Some(reply) = &*lock {
+            if let Ok(mut lock) = reply_result.try_lock()
+                && let Some(reply) = lock.as_ref()
+            {
                 send_all(&mut stream, &reply);
                 *lock = None;
             }
