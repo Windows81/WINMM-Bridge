@@ -85,8 +85,7 @@ class Bridge:
                 while True:
                     try:
                         conn, _ = s.accept()
-                        threading.Thread(target=self.accept_helper, args=(
-                            conn,), daemon=True).start()
+                        threading.Thread(target=self.accept_helper, args=(conn,), daemon=True).start()
                     except Exception as e:
                         log('accept error: ' + str(e))
             except Exception as e:
@@ -98,49 +97,50 @@ class Bridge:
                     pass
             time.sleep(1)
 
+    def _get_helper(self):
+        with self.lock:
+            return self.helper
+
+    def _drop_helper(self, helper):
+        with self.lock:
+            if self.helper is helper:
+                self.helper = None
+                self.gen += 1
+        try:
+            helper.close()
+        except Exception:
+            pass
+
+    def _forward(self, helper, cmd):
+        helper.settimeout(300)
+        helper.sendall((cmd + '\n').encode())
+        got = recv_all(helper)
+        if got is None:
+            self._drop_helper(helper)
+            return 'ERROR: helper disconnected'
+        return got
+
     def handle_cli(self, conn):
         try:
             line = recv_line(conn, 5)
             if not line:
                 return
-            reply = ''
-            for attempt in range(3):
-                with self.lock:
-                    helper = self.helper
+            reply = 'ERROR: PC helper offline'
+            helper = self._get_helper()
+            if helper is not None:
+                for _ in range(3):
+                    try:
+                        reply = self._forward(helper, line)
+                    except Exception as e:
+                        self._drop_helper(helper)
+                        reply = 'ERROR: ' + str(e)
+                    if not reply.startswith('ERROR: helper disconnected'):
+                        break
+                    time.sleep(0.1)
+                    helper = self._get_helper()
                     if helper is None:
                         reply = 'ERROR: PC helper offline'
                         break
-                if reply == 'ERROR: PC helper offline':
-                    break
-                try:
-                    helper.settimeout(300)
-                    helper.sendall((line + '\n').encode())
-                    got = recv_all(helper)
-                    with self.lock:
-                        if got is None:
-                            if self.helper is helper:
-                                self.helper = None
-                                self.gen += 1
-                            try:
-                                helper.close()
-                            except Exception:
-                                pass
-                            reply = 'ERROR: helper disconnected'
-                        else:
-                            reply = got
-                except Exception as e:
-                    with self.lock:
-                        if self.helper is helper:
-                            self.helper = None
-                            self.gen += 1
-                    try:
-                        helper.close()
-                    except Exception:
-                        pass
-                    reply = 'ERROR: ' + str(e)
-                if reply and not reply.startswith('ERROR: helper disconnected'):
-                    break
-                time.sleep(0.1)
             conn.sendall((reply + '\n').encode())
         except Exception as e:
             try:
@@ -158,8 +158,7 @@ class Bridge:
         while True:
             try:
                 conn, _ = s.accept()
-                threading.Thread(target=self.handle_cli,
-                                 args=(conn,), daemon=True).start()
+                threading.Thread(target=self.handle_cli, args=(conn,), daemon=True).start()
             except Exception as e:
                 log('cli accept error: ' + str(e))
                 time.sleep(0.2)
