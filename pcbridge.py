@@ -110,10 +110,13 @@ class Bridge:
                     if helper is None:
                         reply = 'ERROR: PC helper offline'
                         break
-                    try:
-                        helper.settimeout(30)
-                        helper.sendall((line + '\n').encode())
-                        got = recv_all(helper)
+                if reply == 'ERROR: PC helper offline':
+                    break
+                try:
+                    helper.settimeout(300)
+                    helper.sendall((line + '\n').encode())
+                    got = recv_all(helper)
+                    with self.lock:
                         if got is None:
                             if self.helper is helper:
                                 self.helper = None
@@ -125,15 +128,16 @@ class Bridge:
                             reply = 'ERROR: helper disconnected'
                         else:
                             reply = got
-                    except Exception as e:
+                except Exception as e:
+                    with self.lock:
                         if self.helper is helper:
                             self.helper = None
                             self.gen += 1
-                        try:
-                            helper.close()
-                        except Exception:
-                            pass
-                        reply = 'ERROR: ' + str(e)
+                    try:
+                        helper.close()
+                    except Exception:
+                        pass
+                    reply = 'ERROR: ' + str(e)
                 if reply and not reply.startswith('ERROR: helper disconnected'):
                     break
                 time.sleep(0.1)
