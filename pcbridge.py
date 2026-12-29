@@ -114,7 +114,7 @@ class Bridge:
 
     def _forward(self, helper: socket.socket, cmd: str):
         helper.settimeout(300)
-        helper.sendall(cmd.encode())
+        helper.sendall((cmd + '\n').encode())
         got = recv_all(helper)
         if got is None:
             self._drop_helper(helper)
