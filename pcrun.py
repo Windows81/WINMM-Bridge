@@ -7,7 +7,7 @@ PORT = 2223
 MARK = b"CAND:mspaint_winmm:"
 
 
-def run(cmd, timeout=300):
+def run(cmd: str, timeout: float = 300):
     s = socket.create_connection((HOST, PORT), timeout=5)
     s.settimeout(timeout)
     s.sendall(cmd.encode() + b"\n")
@@ -33,12 +33,11 @@ def usage():
     with open(sys.argv[0]) as f:
         for line in f.readlines()[1:]:
             stripped = line.lstrip()
-            if stripped.startswith("#"):
-                text = stripped[1:].lstrip()
-                if text:
-                    print(text)
-            else:
+            if not stripped.startswith("#"):
                 break
+            text = stripped[1:].lstrip()
+            if text:
+                print(text)
 
 
 def main():

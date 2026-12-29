@@ -18,11 +18,11 @@ CLI_PORT = 2223
 TOKEN = 'ocbridge-lab-2026'
 
 
-def log(msg):
+def log(msg: str):
     print('pcbridge: ' + str(msg), file=sys.stderr)
 
 
-def recv_line(conn, timeout=12):
+def recv_line(conn: socket.socket, timeout: float = 12):
     conn.settimeout(timeout)
     buf = b''
     while not buf.endswith(b'\n') and len(buf) < 4_000_000:
@@ -33,7 +33,7 @@ def recv_line(conn, timeout=12):
     return buf.decode('utf-8', 'replace').strip()
 
 
-def recv_all(conn, timeout=300, idle=0.3):
+def recv_all(conn: socket.socket, timeout: float = 300, idle: float = 0.3) -> str | None:
     """Read whatever the helper sends (no trailing newline in the new protocol)."""
     conn.settimeout(timeout)
     buf = b''
@@ -59,7 +59,7 @@ class Bridge:
         self.helper = None
         self.gen = 0
 
-    def accept_helper(self, conn):
+    def accept_helper(self, conn: socket.socket):
         line = recv_line(conn, 5)
         if line != TOKEN:
             log('helper rejected bad token')
@@ -85,7 +85,8 @@ class Bridge:
                 while True:
                     try:
                         conn, _ = s.accept()
-                        threading.Thread(target=self.accept_helper, args=(conn,), daemon=True).start()
+                        threading.Thread(target=self.accept_helper, args=(
+                            conn,), daemon=True).start()
                     except Exception as e:
                         log('accept error: ' + str(e))
             except Exception as e:
@@ -101,7 +102,7 @@ class Bridge:
         with self.lock:
             return self.helper
 
-    def _drop_helper(self, helper):
+    def _drop_helper(self, helper: socket.socket):
         with self.lock:
             if self.helper is helper:
                 self.helper = None
@@ -111,16 +112,16 @@ class Bridge:
         except Exception:
             pass
 
-    def _forward(self, helper, cmd):
+    def _forward(self, helper: socket.socket, cmd: str):
         helper.settimeout(300)
-        helper.sendall((cmd + '\n').encode())
+        helper.sendall(cmd.encode())
         got = recv_all(helper)
         if got is None:
             self._drop_helper(helper)
             return 'ERROR: helper disconnected'
         return got
 
-    def handle_cli(self, conn):
+    def handle_cli(self, conn: socket.socket):
         try:
             line = recv_line(conn, 5)
             if not line:
@@ -158,7 +159,10 @@ class Bridge:
         while True:
             try:
                 conn, _ = s.accept()
-                threading.Thread(target=self.handle_cli, args=(conn,), daemon=True).start()
+                threading.Thread(
+                    target=self.handle_cli,
+                    args=(conn,), daemon=True,
+                ).start()
             except Exception as e:
                 log('cli accept error: ' + str(e))
                 time.sleep(0.2)
@@ -189,9 +193,9 @@ def start():
     os.dup2(fd, 0)
     os.dup2(fd, 1)
     os.dup2(fd, 2)
-    b = Bridge()
-    threading.Thread(target=b.serve_helpers, daemon=True).start()
-    b.serve_cli()
+    bridge = Bridge()
+    threading.Thread(target=bridge.serve_helpers, daemon=True).start()
+    bridge.serve_cli()
 
 
 def stop():
