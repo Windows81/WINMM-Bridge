@@ -21,9 +21,7 @@ const VERSION = "1.2.0";
 const HOST = process.env.PCBRIDGE_HOST || "127.0.0.1";
 const PORT = Number(process.env.PCBRIDGE_CLI_PORT || 2223);
 const HELPER_PORT = Number(process.env.PCBRIDGE_HELPER_PORT || 2222);
-import { fileURLToPath } from "node:url";
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REPO = process.env.PCBRIDGE_REPO || __dirname;
+const REPO = process.env.PCBRIDGE_REPO || path.dirname(import.meta.dirname);
 
 function execPythonModule(module, ...args) {
 	return execFileSync(`python ${path.join(REPO, module)}`, args, { encoding: "utf8", timeout: 15000 });
