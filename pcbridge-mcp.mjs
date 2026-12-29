@@ -9,7 +9,7 @@
 // Register in ~/.config/opencode/opencode.json:
 //   "mcp": { "servers": { "pcbridge": {
 //     "type": "local",
-//     "command": ["node", "/root/.config/opencode/mcp/pcbridge-mcp.mjs"] } } }
+//     "command": ["node", "/root/opencode-workspace/WINMM-Bridge/pcbridge-mcp.mjs"] } } }
 
 import net from "node:net";
 import fs from "node:fs";
@@ -21,6 +21,8 @@ const VERSION = "1.2.0";
 const HOST = process.env.PCBRIDGE_HOST || "127.0.0.1";
 const PORT = Number(process.env.PCBRIDGE_CLI_PORT || 2223);
 const HELPER_PORT = Number(process.env.PCBRIDGE_HELPER_PORT || 2222);
+import { fileURLToPath } from "node:url";
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO = process.env.PCBRIDGE_REPO || __dirname;
 
 function execPythonModule(module, ...args) {
