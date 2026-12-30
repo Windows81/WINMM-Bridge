@@ -12,7 +12,7 @@ def run(cmd: str, timeout: int = 300) -> str:
     s.settimeout(timeout)
 
     # sending request
-    s.sendall(cmd.encode())
+    s.sendall(cmd.encode() + b"\n")
 
     # receiving back response
     buf = s.recv(0x1000000)
