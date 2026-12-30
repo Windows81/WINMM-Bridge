@@ -145,6 +145,12 @@ class Bridge:
             time.sleep(0.2)
 
 
+def make_threads():
+    bridge = Bridge()
+    threading.Thread(target=bridge.serve_helpers, daemon=True).start()
+    bridge.serve_cli()
+
+
 def start():
     os.makedirs(BASE, exist_ok=True)
     if os.path.exists(PID_PATH):
@@ -170,9 +176,7 @@ def start():
     os.dup2(fd, 0)
     os.dup2(fd, 1)
     os.dup2(fd, 2)
-    bridge = Bridge()
-    # threading.Thread(target=bridge.serve_helpers, daemon=True).start()
-    bridge.serve_cli()
+    make_threads()
 
 
 def stop():
@@ -203,5 +207,7 @@ if __name__ == '__main__':
         sys.exit(stop())
     if cmd == 'status':
         sys.exit(status())
-    print('usage: pcbridge start|stop|status')
+    if cmd == 'make_threads':
+        sys.exit(make_threads())
+    print('usage: pcbridge start|stop|status|make_threads')
     sys.exit(1)
