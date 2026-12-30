@@ -15,7 +15,7 @@ BASE = '/root/.local/state/pcbridge'
 PID_PATH = os.path.join(BASE, 'daemon.pid')
 HELPER_PORT = 2222
 CLI_PORT = 2223
-TOKEN = b'ocbridge-lab-2026'
+TOKEN = b'ocbridge-lab-2026\n'
 
 
 def log(msg: str):
@@ -47,7 +47,7 @@ class Bridge:
 
     def accept_helper(self, helper_conn: socket.socket):
         line = recv_all(helper_conn)
-        if line.strip() != TOKEN:
+        if line != TOKEN:
             log('helper rejected bad token')
             helper_conn.close()
             return
@@ -66,6 +66,7 @@ class Bridge:
             helper_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             helper_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             helper_sock.bind(('0.0.0.0', HELPER_PORT))
+            helper_sock.setblocking(True)
             helper_sock.listen(8)
             try:
                 while True:
