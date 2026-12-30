@@ -7,19 +7,16 @@ PORT = 2223
 MARK = b"CAND:mspaint_winmm:"
 
 
-def run(cmd: str, timeout: float = 300):
+def run(cmd: str) -> str:
     s = socket.create_connection((HOST, PORT), timeout=5)
     s.settimeout(timeout)
-    s.setblocking(False)
 
+    # sending request
     s.sendall(cmd.encode())
 
-    buf = b""
-    while not buf.endswith(b"\n"):
-        part = s.recv(65536)
-        if not part:
-            break
-        buf += part
+    # receiving back response
+    buf = s.recv(0x1000000)
+
     s.close()
 
     data = buf.decode("utf-8", "replace").rstrip("\n").rstrip("\r").encode()
