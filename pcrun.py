@@ -7,7 +7,7 @@ PORT = 2223
 MARK = b"CAND:mspaint_winmm:"
 
 
-def run(cmd: str) -> str:
+def run(cmd: str, timeout: int = 300) -> str:
     s = socket.create_connection((HOST, PORT), timeout=5)
     s.settimeout(timeout)
 
