@@ -1,6 +1,6 @@
 ---
 name: Windows Host
-description: Load before doing anything on the Windows PC (DESKTOP-0676767) — running commands over pcps/pcput/pcrun, the PC bridge (pcbridge) command channel, finding installed software, and the "not on PATH does not mean not installed" rule that mitmproxy taught the hard way.
+description: Load before doing anything on the Windows PC (DESKTOP-0676767) — using the pcbridge MCP server.
 ---
 
 # Windows host (portable)
@@ -44,15 +44,12 @@ Use `./pcbridge-mcp.mjs` for MCP over stdio.
 
 Start the phone daemon with `pcbridge start` (or the `pcbridge_start` MCP tool).
 The PC side starts when `mspaint.exe` runs from the folder containing `WINMM.dll`.
-Verify with `pcbridge_status` — the probe must return `DESKTOP-0676767`.
+Verify with `pcbridge_status` — the probe must return a valid name such as `DESKTOP-0676767`.
 
 The DLL reads `dest.txt` next to `mspaint.exe` for the phone's IP; if absent
 it falls back to the default gateway. Commands are split with shlex and executed
 directly (no cmd.exe), so use full binary names. Output is returned as
 `CAND:mspaint_winmm:` + stdout + `--stderr--` + stderr.
-
-The DLL caps each command at 30 seconds. `pcbridge` waits 30 seconds for the
-reply. Long-running commands must be launched detached (see `pclong`).
 
 ## PC work means PC eyes and ears (user rule, 2026-11-18)
 
@@ -127,17 +124,6 @@ powershell.exe Start-Process -NoNewWindow "tool.exe" ...args
 
 Note that output is ignored unless you manually pipe it.
 
-## pc- prefix rule (2026-11-13)
-
-**Every command that connects to the PC carries the `pc` prefix.** This is a
-hard rule, not a suggestion — the prefix marks a distinct class of tooling:
-commands that dial or get dialed over the USB RNDIS link, or that exist only to
-drive the PC. `pcput`, `pcget`, `pcedit`, `pcrecv`, `pchub`, `pcdict`,
-`pcopencode`, `pcshot`, `pcrun`, `pcps`, `pcaddr`, `pcdict-sync`, `pcrecover` —
-all of them. Any new tool in this lane gets the prefix without asking; any tool
-that doesn't belong here doesn't get it. Internal engines still follow it
-(`pchub.ps1`, `pcedit`'s embedded child daemon).
-
 ## PC-side file watch & push from this PC (2026-11-13)
 
 - **BOM-less UTF-8 is read as Windows-1252 by PowerShell 5.1.** An em dash
@@ -156,21 +142,6 @@ that doesn't belong here doesn't get it. Internal engines still follow it
   → PC log lists events → phone sha matches PC. If only one of the two events
   shows anything, suspect buffer overflow first.
 
-## Safe directory listing (avoiding truncation) (user rule, 2026-12-05)
-
-PC listings through `pcps` get truncated by the bridge's output cap, so a
-`Get-ChildItem` over a folder with many entries silently drops items (the
-`egec540` folder was missed this way on 2026-12-05). Safe methods:
-
-- Filter first: `Get-ChildItem -Path <dir> -Filter "egec*" -Name` or
-  `-Filter "*.v"` — never list a whole folder when a pattern will do.
-- If breadth is genuinely needed, write to a file and read it in chunks:
-  `Get-ChildItem <dir> | Out-File C:\\Users\\USER\\Downloads\\listing.txt`
-  then `pclong --read C:\\Users\\USER\\Downloads\\listing.txt`.
-- Verify a specific path with `Test-Path` before assuming it is absent — a
-  missing entry in a truncated listing is not proof of absence.
-- Prefer `Get-ChildItem -Name` over the full object form to keep output small.
-
 ## PC file round-trip (user rule, 2026-12-05)
 
 When the user asks to modify a file on the PC, the file must end up back in its
@@ -187,13 +158,6 @@ forgetting the push is the failure mode this rule exists to stop.
 
 ## If the PC is unbooted/rebooted/off, kill your own PC state (logged 2026-11-13)
 
-When the user tells you the PC is unbooted/rebooted/asleep/off (or you notice it by pcrun/pcps failing), do not just note it — kill the PC-side state you left behind on your own initiative, before the next task:
+When the user tells you the PC is unbooted/rebooted/asleep/off (or you notice it by the MCP failing), do not just note it — kill the PC-side state you left behind on your own initiative, before the next task.
 
-- **Kill the stale PC processes I made:** list candidates with `ps -eo pid,args | grep -E '[p]c(dict|opencode|oc|ps|run|addr|put|get|shot|hub|note|recover|recv)'`, verify each candidate via `/proc/<pid>/cmdline`, then `kill <pid>` only those. Never `pkill -f` — that pattern matches the invoking shell and wedges the harness PTY. These are `pcdict`, `pcopencode`, `pcoc`, `pcrecover`, `pcps`, `pcrun`, `pcaddr`, `pcdict-sync`, `pcnote`, `pc shot`, `pcput`, any future ones. If a PC reboots, these all came from a boot that no longer exists; leaving them running just pollutes the next boot against a PC that never sent those packets again. Specifically examples you've already seen: `pcdict` (the dictation forwarder on rndis0:8792), `pcopencode` (the opencode-web forwarder).
-- PC-side `fwd.py` and the Thorium tabs from your own earlier runs all died with the PC session; nothing to kill here.
-- Phone-side `adb connect` entries and any `exec pcdict`/`exec pcopencode` background shells I started stay stale against the new boot — kill them too.
-- MacroDroid/other background things the user installed: leave alone.
-
-Gate: silent no-op kills are fine; loud kills (killing the user's own files/tools/macrodroyd) ask first. Only kill PIDs you verified — they are debris I made, not user artifacts.
-
-Then re-verify with `pcps -t 4 'hostname'` / `pcaddr pc` before any PC task: to avoid working on assumptions about a fresh boot.
+Then re-verify with `hostname` / `pcaddr pc` before any PC task: to avoid working on assumptions about a fresh boot.

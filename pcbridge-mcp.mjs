@@ -24,7 +24,7 @@ const HELPER_PORT = Number(process.env.PCBRIDGE_HELPER_PORT || 2222);
 const REPO = process.env.PCBRIDGE_REPO || import.meta.dirname;
 
 function execPythonModule(module, ...args) {
-	return execFileSync(`python ${path.join(REPO, module)}`, args, { encoding: "utf8", timeout: 15000 });
+	return execFileSync("python3", [path.join(REPO, module), ...args], { encoding: "utf8", timeout: 15000 });
 }
 
 function portOpen(port, host = HOST, timeoutMs = 1500) {
@@ -73,25 +73,16 @@ function sendLine(command) {
 }
 
 async function pcRun(command, outPath) {
-	const args = [src];
+	const args = [];
+	if (outPath) args.push("-o", outPath);
+	args.push(command);
 
 	try {
-		const out = execPythonModule("pcrun.py", args);
+		const out = execPythonModule("pcrun.py", ...args);
 		return (out || "").trim() || "done";
 	} catch (e) {
-		throw new Error((e.stderr || e.message || "").trim() || "pcput failed");
+		throw new Error((e.stderr || e.message || "").trim() || "pcrun failed");
 	}
-
-	// trim trailing whitespace bytes
-	let end = data.length;
-	while (end > 0 && (data[end - 1] === 0x0a || data[end - 1] === 0x0d || data[end - 1] === 0x20)) end--;
-	data = data.slice(0, end);
-
-	if (outPath) {
-		fs.writeFileSync(outPath, data);
-		return `wrote ${data.length} bytes to ${outPath}`;
-	}
-	return data.toString("utf8");
 }
 
 async function pcStatus() {
@@ -148,7 +139,7 @@ function pcGet(remote, dest, force) {
 	if (dest) args.push(dest);
 
 	try {
-		const out = execPythonModule("pcget.py", args);
+		const out = execPythonModule("pcget.py", ...args);
 		return (out || "").trim() || "done";
 	} catch (e) {
 		throw new Error((e.stderr || e.message || "").trim() || "pcget failed");
@@ -162,7 +153,7 @@ function pcPut(src, dest, run, timeout) {
 	if (timeout) args.push("-t", String(timeout));
 
 	try {
-		const out = execPythonModule("pcput.py", args);
+		const out = execPythonModule("pcput.py", ...args);
 		return (out || "").trim() || "done";
 	} catch (e) {
 		throw new Error((e.stderr || e.message || "").trim() || "pcput failed");
