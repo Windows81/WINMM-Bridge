@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-import pcrun
 import argparse
 import base64
 import gzip
 import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, '/root/opencode-workspace/WINMM-Bridge')
+import pcrun
 
 
 def PS_ENC(ps): return base64.b64encode(ps.encode("utf-16-le")).decode()
@@ -40,9 +41,9 @@ def main():
     ps = f"""
         $raw = [IO.File]::ReadAllBytes('{remote}')
         $ms = New-Object IO.MemoryStream(,$raw)
-        $g = New-Object IO.Compression.GZipStream($ms, [IO.Compression.CompressionMode]::Compress)
         $o = New-Object IO.MemoryStream
-        $g.CopyTo($o); $g.Close()
+        $g = New-Object IO.Compression.GZipStream($o, [IO.Compression.CompressionMode]::Compress)
+        $ms.CopyTo($g); $g.Close()
         [IO.File]::WriteAllText('{blob}', [Convert]::ToBase64String($o.ToArray()))
         (Get-Item '{blob}').Length
     """
