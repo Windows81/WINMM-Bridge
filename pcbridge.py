@@ -22,8 +22,9 @@ def log(msg: str):
     print('pcbridge: ' + str(msg), file=sys.stderr)
 
 
-def recv_all(conn: socket.socket) -> bytes | None:
+def recv_all(conn: socket.socket, timeout: float = 0.5) -> bytes | None:
     """Read whatever the helper sends (no trailing newline in the new protocol)."""
+    conn.settimeout(timeout)
     buf = []
     try:
         while True:
@@ -31,6 +32,7 @@ def recv_all(conn: socket.socket) -> bytes | None:
             if not part:
                 break
             buf.append(part)
+            conn.settimeout(0.1)
     except socket.timeout:
         pass
     except Exception:
@@ -46,7 +48,7 @@ class Bridge:
 
     def accept_helper(self, helper_conn: socket.socket):
         line = recv_all(helper_conn)
-        if line != TOKEN:
+        if line.strip() != TOKEN:
             log('helper rejected bad token')
             helper_conn.close()
             return
@@ -95,7 +97,7 @@ class Bridge:
     def _forward(self, helper: socket.socket, cmd: bytes):
         helper.sendall(cmd)
         got = recv_all(helper)
-        if got is None:
+        if not got:
             self._drop_helper(helper)
             return b'ERROR: helper disconnected'
         return got
@@ -129,7 +131,7 @@ class Bridge:
         cli_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         cli_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         cli_sock.bind(('127.0.0.1', CLI_PORT))
-        cli_sock.setblocking(False)
+        cli_sock.setblocking(True)
         cli_sock.listen(16)
         while True:
             try:
