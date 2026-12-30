@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-import pcrun
 import argparse
 import base64
 import gzip
 import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+sys.path.insert(0, '/root/opencode-workspace/WINMM-Bridge')
+import pcrun
 
 
 def PS_ENC(ps): return base64.b64encode(ps.encode("utf-16-le")).decode()
@@ -13,14 +14,16 @@ def PS_ENC(ps): return base64.b64encode(ps.encode("utf-16-le")).decode()
 
 def run_ps(ps):
     cmd = "powershell -NoProfile -NonInteractive -EncodedCommand " + PS_ENC(ps)
-    return pcrun.run(cmd)
+    out = pcrun.run(cmd)
+    if out.startswith("ERROR:"):
+        raise RuntimeError(out)
+    return out
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("src")  # remote file path on PC
+    ap.add_argument("src")
     ap.add_argument("-d", "--dest", default=".")
-    ap.add_argument("-r", "--run", default="")
     a = ap.parse_args()
 
     remote = a.src
@@ -33,9 +36,14 @@ def main():
         if (-not (Test-Path '{remote}')) {{ throw 'file not found: {remote}' }}
         (Get-Item '{remote}').Length
     """
-    size = int(run_ps(ps).strip())
+    size_raw = run_ps(ps).strip()
+    if not size_raw.isdigit():
+        raise RuntimeError("unexpected size response: " + size_raw)
+    size = int(size_raw)
+    if size < 0:
+        raise RuntimeError("negative file size")
 
-    # encode on PC, write b64 to temp file (receive payload writes encoded data)
+    # encode on PC, write b64 to temp file
     blob = remote + ".b64"
     ps = f"""
         $raw = [IO.File]::ReadAllBytes('{remote}')
@@ -46,38 +54,48 @@ def main():
         [IO.File]::WriteAllText('{blob}', [Convert]::ToBase64String($o.ToArray()))
         (Get-Item '{blob}').Length
     """
-    b64_len = int(run_ps(ps).strip())
+    b64_len_raw = run_ps(ps).strip()
+    if not b64_len_raw.isdigit():
+        raise RuntimeError("unexpected b64 length response: " + b64_len_raw)
+    b64_len = int(b64_len_raw)
+    if b64_len < 0 or b64_len > 100_000_000:
+        raise RuntimeError("implausible b64 length: " + str(b64_len))
 
-    # receive chunks (ps reads data from PC, phone receives it)
+    # receive chunks
     chunk_size = 2000
     num_chunks = (b64_len + chunk_size - 1) // chunk_size
+    if num_chunks > 50000:
+        raise RuntimeError("too many chunks: " + str(num_chunks))
     b64_parts = []
     for i in range(num_chunks):
         offset = i * chunk_size
         length = min(chunk_size, b64_len - offset)
         ps = f"[IO.File]::ReadAllText('{blob}').Substring({offset}, {length})"
         chunk = run_ps(ps).strip()
+        if chunk.startswith("ERROR:"):
+            raise RuntimeError(chunk)
         b64_parts.append(chunk)
+
     b64 = "".join(b64_parts)
 
     # decode, verify, write
     raw = gzip.decompress(base64.b64decode(b64))
     if len(raw) != size:
-        raise RuntimeError(f"transfer corrupt: got {len(raw)} of {size} bytes")
+        raise RuntimeError("transfer corrupt: got " + str(len(raw)) + " of " + str(size) + " bytes")
 
     os.makedirs(dest, exist_ok=True)
     with open(local, "wb") as f:
         f.write(raw)
-    print(f"pcrecv: received {len(raw)} bytes -> {local}")
+    print("pcrecv: received " + str(len(raw)) + " bytes -> " + local)
 
     # cleanup temp file on PC
     run_ps(f"Remove-Item '{blob}' -Force -ErrorAction SilentlyContinue")
-
-    if a.run:
-        import subprocess
-        subprocess.run([a.run, local])
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception as e:
+        print("pcrecv: " + str(e), file=sys.stderr)
+        sys.exit(1)
