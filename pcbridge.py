@@ -32,7 +32,6 @@ def recv_all(conn: socket.socket, timeout: float = 0.5) -> bytes | None:
             if not part:
                 break
             buf.append(part)
-            conn.settimeout(0.1)
     except socket.timeout:
         pass
     except Exception:
