@@ -18,71 +18,64 @@ def run_ps(ps):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("src")
-    ap.add_argument("-d", "--dest", default=r"%localappdata%\Temp")
+    ap.add_argument("src")  # remote file path on PC
+    ap.add_argument("-d", "--dest", default=".")
     ap.add_argument("-r", "--run", default="")
     a = ap.parse_args()
 
-    src = a.src
-    if not os.path.isfile(src):
-        print(f"pcput: no such file: {src}", file=sys.stderr)
-        return 1
+    remote = a.src
+    name = os.path.basename(remote.replace("\\", "/"))
     dest = a.dest
-    name = os.path.basename(src)
-    size = os.path.getsize(src)
-    remote = dest + "\\" + name
-    blob = dest + "\\" + name + ".b64"
+    local = os.path.join(dest, name)
 
-    # gzip + base64
-    with open(src, "rb") as f:
-        raw = f.read()
-    b64 = base64.b64encode(gzip.compress(raw, 9)).decode()
-
-    # create dest dir
-    run_ps(
-        f"New-Item -ItemType Directory -Force -Path '{dest}' | Out-Null"
-    )
-
-    # chunk and push
-    chunks = [b64[i:i+2000] for i in range(0, len(b64), 2000)]
-    for idx, chunk in enumerate(chunks):
-        if idx == 0:
-            ps = f"[IO.File]::WriteAllText('{blob}', '{chunk}')"
-        else:
-            ps = f"[IO.File]::AppendAllText('{blob}', '{chunk}')"
-        run_ps(ps)
-    print(f"pcput: pushed {len(chunks)} chunks ({len(b64)} b64 chars)")
-
-    # decode, verify, write
+    # verify remote file exists, get size
     ps = f"""
-        $b = [IO.File]::ReadAllText('{blob}')
-        $raw = [Convert]::FromBase64String($b)
-        $g = New-Object IO.Compression.GZipStream((New-Object IO.MemoryStream(,$raw)), [IO.Compression.CompressionMode]::Decompress)
+        if (-not (Test-Path '{remote}')) {{ throw 'file not found: {remote}' }}
+        (Get-Item '{remote}').Length
+    """
+    size = int(run_ps(ps).strip())
+
+    # encode on PC, write b64 to temp file (receive payload writes encoded data)
+    blob = remote + ".b64"
+    ps = f"""
+        $raw = [IO.File]::ReadAllBytes('{remote}')
+        $ms = New-Object IO.MemoryStream(,$raw)
+        $g = New-Object IO.Compression.GZipStream($ms, [IO.Compression.CompressionMode]::Compress)
         $o = New-Object IO.MemoryStream
         $g.CopyTo($o); $g.Close()
-        if ($o.Length -ne {size}) {{
-            Remove-Item '{remote}' -Force -ErrorAction SilentlyContinue;
-            Remove-Item '{blob}' -Force -ErrorAction SilentlyContinue;
-            throw ('transfer corrupt: got ' + $o.Length + ' of {size} bytes')
-        }}
-        [IO.File]::WriteAllBytes('{remote}', $o.ToArray())
-        Remove-Item '{blob}' -Force -ErrorAction SilentlyContinue 'pushed {remote} ' + (Get-Item '{remote}').Length + ' bytes'
+        [IO.File]::WriteAllText('{blob}', [Convert]::ToBase64String($o.ToArray()))
+        (Get-Item '{blob}').Length
     """
-    out = run_ps(ps)
-    print(out)
+    b64_len = int(run_ps(ps).strip())
+
+    # receive chunks (ps reads data from PC, phone receives it)
+    chunk_size = 2000
+    num_chunks = (b64_len + chunk_size - 1) // chunk_size
+    b64_parts = []
+    for i in range(num_chunks):
+        offset = i * chunk_size
+        length = min(chunk_size, b64_len - offset)
+        ps = f"[IO.File]::ReadAllText('{blob}').Substring({offset}, {length})"
+        chunk = run_ps(ps).strip()
+        b64_parts.append(chunk)
+    b64 = "".join(b64_parts)
+
+    # decode, verify, write
+    raw = gzip.decompress(base64.b64decode(b64))
+    if len(raw) != size:
+        raise RuntimeError(f"transfer corrupt: got {len(raw)} of {size} bytes")
+
+    os.makedirs(dest, exist_ok=True)
+    with open(local, "wb") as f:
+        f.write(raw)
+    print(f"pcrecv: received {len(raw)} bytes -> {local}")
+
+    # cleanup temp file on PC
+    run_ps(f"Remove-Item '{blob}' -Force -ErrorAction SilentlyContinue")
 
     if a.run:
-        run_cmd = a.run
-        if run_cmd in ("powershell", "pwsh"):
-            cmd = f"powershell -NoProfile -File '{remote}'"
-        else:
-            cmd = f"{run_cmd} '{remote}'"
-        ps = f"""$log = '{remote}.out'
-& {cmd} *> $log
-'rc=' + $LASTEXITCODE
-Get-Content $log -Tail 400"""
-        out = run_ps(ps)
-        print(out)
+        import subprocess
+        subprocess.run([a.run, local])
     return 0
 
 
