@@ -28,7 +28,7 @@ def recv_all(conn: socket.socket, timeout: float = 0.5) -> bytes | None:
     buf = []
     try:
         while True:
-            part = conn.recv(65536)
+            part = conn.recv(0x1000000)
             if not part:
                 break
             buf.append(part)
@@ -102,8 +102,7 @@ class Bridge:
             return b'ERROR: helper disconnected'
         return got
 
-    def handle_cli(self, cli_sock: socket.socket):
-        cli_conn, _ = cli_sock.accept()
+    def handle_cli(self, cli_conn: socket.socket):
         try:
             cmd = recv_all(cli_conn)
             if not cmd:
@@ -135,14 +134,15 @@ class Bridge:
         cli_sock.listen(16)
         while True:
             try:
+                cli_conn, _ = cli_sock.accept()
                 threading.Thread(
                     target=self.handle_cli,
-                    args=(cli_sock,), daemon=True,
+                    args=(cli_conn,), daemon=True,
                 ).start()
 
             except Exception as e:
                 log('cli accept error: ' + str(e))
-                time.sleep(0.2)
+            time.sleep(0.2)
 
 
 def start():
