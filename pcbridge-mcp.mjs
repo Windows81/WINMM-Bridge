@@ -160,91 +160,154 @@ function pcPut(src, dest, run, timeout) {
 	}
 }
 
+function pcList() {
+	return listPcModules().join("\\n") || "no pc-*.py modules found";
+}
+
+function pcExec(module, args) {
+	if (!listPcModules().includes(module)) {
+		throw new Error(`unknown module ${module}; use pcbridge_list`);
+	}
+	try {
+		const out = execPythonModule(module, ...(args || []));
+		return (out || "").trim() || "done";
+	} catch (e) {
+		throw new Error((e.stderr || e.message || "").trim() || `${module} failed`);
+	}
+}
+
 const noArgs = { type: "object", properties: {}, additionalProperties: false };
 
-const TOOLS = [
-	{
-		name: "pcbridge_run",
-		description:
-			"Run a command on the Windows PC through the pcbridge helper and return its output. Commands are split with shlex and executed directly (not via cmd.exe), so use full binary names (powershell, cmd /c, hostname). The PC-side DLL caps every command at 30 s. Output over ~16 MB is truncated by the bridge.",
+function listPcModules() {
+	try {
+		return fs
+			.readdirSync(REPO)
+			.filter((f) => /^pc[a-z-]*\.py$/.test(f))
+			.sort();
+	} catch {
+		return [];
+	}
+}
+
+// Parse MCP preludes from a .py file. Returns array of prelude objects.
+// A file can contain multiple prelude blocks (one per tool).
+// Prelude format (in comments):
+//   # MCP-BEGIN
+//   # MCP-TOOL: <tool_name>
+//   # MCP-DESC: <description>
+//   # MCP-ARG: <name> <type> <required|optional> "<description>"
+//   # MCP-END
+function parsePreludes(filePath) {
+	let content;
+	try {
+		content = fs.readFileSync(filePath, "utf8");
+	} catch {
+		return [];
+	}
+	const lines = content.split("\n");
+	const preludes = [];
+	let current = null;
+	for (const line of lines) {
+		const trimmed = line.trim();
+		if (trimmed === "# MCP-BEGIN") {
+			current = { name: null, description: null, args: [], defaultArgs: [] };
+			continue;
+		}
+		if (trimmed === "# MCP-END") {
+			if (current && current.name) {
+				preludes.push(current);
+			}
+			current = null;
+			continue;
+		}
+		if (!current) continue;
+		if (trimmed.startsWith("# MCP-TOOL:")) {
+			current.name = trimmed.slice("# MCP-TOOL:".length).trim();
+		} else if (trimmed.startsWith("# MCP-DESC:")) {
+			current.description = trimmed.slice("# MCP-DESC:".length).trim();
+		} else if (trimmed.startsWith("# MCP-ARG:")) {
+			const argStr = trimmed.slice("# MCP-ARG:".length).trim();
+			const match = argStr.match(/^(\S+)\s+(\S+)\s+(required|optional)\s+"(.*)"$/);
+			if (match) {
+				current.args.push({
+					name: match[1],
+					type: match[2],
+					required: match[3] === "required",
+					description: match[4],
+				});
+			}
+		} else if (trimmed.startsWith("# MCP-DEFAULT-ARGS:")) {
+			current.defaultArgs = trimmed.slice("# MCP-DEFAULT-ARGS:".length).trim().split(/\s+/);
+		}
+	}
+	if (current && current.name) {
+		preludes.push(current);
+	}
+	return preludes;
+}
+
+function buildToolFromPrelude(prelude, module) {
+	const properties = {};
+	const required = [];
+	for (const arg of prelude.args) {
+		const typeMap = { string: "string", number: "number", boolean: "boolean", array: "array" };
+		properties[arg.name] = {
+			type: typeMap[arg.type] || "string",
+			description: arg.description,
+		};
+		if (arg.required) required.push(arg.name);
+	}
+	return {
+		name: prelude.name,
+		description: prelude.description || prelude.name,
 		inputSchema: {
 			type: "object",
-			properties: {
-				command: {
-					type: "string",
-					description:
-						"The command line to execute on the PC. Split by shlex into binary + args; shell builtins and pipes are not supported unless invoked via cmd /c.",
-				},
-				out: {
-					type: "string",
-					description:
-						"Optional phone-side file path to write the raw reply bytes to instead of returning text (for binary output).",
-				},
-			},
-			required: ["command"],
+			properties,
+			required,
 			additionalProperties: false,
 		},
-	},
-	{
-		name: "pcbridge_status",
-		description:
-			"Report pcbridge daemon state: CLI/helper port listeners and a hostname probe proving the PC helper is connected.",
-		inputSchema: noArgs,
-	},
-	{
-		name: "pcbridge_start",
-		description: "Start the phone-side pcbridge daemon (idempotent).",
-		inputSchema: noArgs,
-	},
-	{
-		name: "pcbridge_stop",
-		description: "Stop the phone-side pcbridge daemon and HTTP helper by pid file.",
-		inputSchema: noArgs,
-	},
-	{
-		name: "pcbridge_get",
-		description: "Pull a file from the Windows PC to the phone via pcbridge. Verifies SHA-256. Files up to ~16 MB.",
-		inputSchema: {
-			type: "object",
-			properties: {
-				remote: { type: "string", description: "Absolute path on the PC (e.g. C:\\\\Users\\\\USER\\\\file.txt)." },
-				dest: { type: "string", description: "Local destination path on the phone. Defaults to the file's basename." },
-				force: { type: "boolean", description: "Overwrite if dest exists." },
-			},
-			required: ["remote"],
-			additionalProperties: false,
-		},
-	},
-	{
-		name: "pcbridge_put",
-		description: "Push a local file from the phone to the Windows PC via pcbridge. Verifies size on decode.",
-		inputSchema: {
-			type: "object",
-			properties: {
-				src: { type: "string", description: "Local file path on the phone." },
-				dest: {
-					type: "string",
-					description: "Destination directory on the PC. Defaults to C:\\\\Users\\\\USER\\\\Downloads\\\\procmon.",
-				},
-				run: {
-					type: "string",
-					description: "Run the pushed file: 'powershell'/'pwsh' runs it as a PS1, otherwise the command prefix (e.g. 'py').",
-				},
-				timeout: { type: "number", description: "Timeout in seconds for the run step (default 60)." },
-			},
-			required: ["src"],
-			additionalProperties: false,
-		},
-	},
-];
+		_module: module,
+		_args: prelude.args,
+		_defaultArgs: prelude.defaultArgs || [],
+	};
+}
+
+function discoverPreludeTools() {
+	const tools = [];
+	const files = listPcModules();
+	for (const file of files) {
+		const preludes = parsePreludes(path.join(REPO, file));
+		for (const prelude of preludes) {
+			tools.push(buildToolFromPrelude(prelude, file));
+		}
+	}
+	return tools;
+}
+
+
+const ALL_TOOLS = discoverPreludeTools();
+
+// Build the full tool list: hardcoded + prelude-discovered
+
 
 async function run(name, a = {}) {
-	if (name === "pcbridge_run") return await pcRun(a.command, a.out);
-	if (name === "pcbridge_status") return await pcStatus();
-	if (name === "pcbridge_start") return pcStart();
-	if (name === "pcbridge_stop") return pcStop();
-	if (name === "pcbridge_get") return pcGet(a.remote, a.dest, a.force);
-	if (name === "pcbridge_put") return pcPut(a.src, a.dest, a.run, a.timeout);
+	// Prelude-discovered tools
+	const preludeTool = ALL_TOOLS.find((t) => t.name === name);
+	if (preludeTool) {
+		const args = [...(preludeTool._defaultArgs || [])];
+		for (const arg of (preludeTool._args || [])) {
+			if (a[arg.name] !== undefined) {
+				args.push(String(a[arg.name]));
+			}
+		}
+		try {
+			const out = execPythonModule(preludeTool._module, ...args);
+			return (out || "").trim() || "done";
+		} catch (e) {
+			throw new Error((e.stderr || e.message || "").trim() || `${preludeTool._module} failed`);
+		}
+	}
+
 	throw new Error(`unknown tool ${name}`);
 }
 
@@ -262,7 +325,10 @@ async function handle(msg) {
 		});
 	}
 	if (method === "ping") return reply({});
-	if (method === "tools/list") return reply({ tools: TOOLS });
+	if (method === "tools/list") {
+		const clean = ALL_TOOLS.map(({ _module, _args, _defaultArgs, ...rest }) => rest);
+		return reply({ tools: clean });
+	}
 	if (method === "tools/call") {
 		try {
 			const text = await run(params?.name, params?.arguments || {});

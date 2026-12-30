@@ -1,4 +1,11 @@
 #!/usr/bin/env python3
+# MCP-BEGIN
+# MCP-TOOL: pcbridge_input
+# MCP-DESC: Send mouse/keyboard input to the Windows PC
+# MCP-ARG: action string required "Action: move or click"
+# MCP-ARG: x string optional "X coordinate"
+# MCP-ARG: y string optional "Y coordinate"
+# MCP-END
 import pcrun
 import base64
 import os

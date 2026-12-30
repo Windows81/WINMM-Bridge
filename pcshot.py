@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+# MCP-BEGIN
+# MCP-TOOL: pcbridge_shot
+# MCP-DESC: Take a screenshot of the Windows PC primary screen
+# MCP-ARG: out string optional "Output path on the phone"
+# MCP-ARG: timeout number optional "Timeout in seconds"
+# MCP-END
 import argparse
 import base64
 import os

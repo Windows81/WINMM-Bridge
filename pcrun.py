@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+# MCP-BEGIN
+# MCP-TOOL: pcbridge_run
+# MCP-DESC: Run a command on the Windows PC through pcbridge and return its output
+# MCP-ARG: command string required "The command line to execute on the PC"
+# MCP-ARG: out string optional "Phone-side file path to write raw reply bytes"
+# MCP-END
 import socket
 import sys
 

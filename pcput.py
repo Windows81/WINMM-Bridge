@@ -1,4 +1,12 @@
 #!/usr/bin/env python3
+# MCP-BEGIN
+# MCP-TOOL: pcbridge_put
+# MCP-DESC: Push a local file from the phone to the Windows PC via pcbridge. Verifies size on decode.
+# MCP-ARG: src string required "Local file path on the phone"
+# MCP-ARG: dest string optional "Destination directory on the PC"
+# MCP-ARG: run string optional "Run the pushed file: powershell/pwsh runs as PS1, otherwise command prefix"
+# MCP-ARG: timeout number optional "Timeout in seconds for the run step"
+# MCP-END
 import pcrun
 import argparse
 import base64

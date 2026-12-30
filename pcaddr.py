@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# MCP-BEGIN
+# MCP-TOOL: pcbridge_addr
+# MCP-DESC: Report the pcbridge endpoint (localhost, no RNDIS/USB dependency)
+# MCP-END
 # pcaddr - report the pcbridge endpoint (no RNDIS/USB dependency).
 #
 # The pcbridge daemon speaks on 127.0.0.1:2223; the PC helper dials the

@@ -1,4 +1,11 @@
 #!/usr/bin/env python3
+# MCP-BEGIN
+# MCP-TOOL: pcbridge_get
+# MCP-DESC: Pull a file from the Windows PC to the phone via pcbridge. Verifies SHA-256.
+# MCP-ARG: remote string required "Absolute path on the PC"
+# MCP-ARG: dest string optional "Local destination path on the phone"
+# MCP-ARG: force boolean optional "Overwrite if dest exists"
+# MCP-END
 import base64
 import hashlib
 import os

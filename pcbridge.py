@@ -1,4 +1,19 @@
 #!/usr/bin/env python3
+# MCP-BEGIN
+# MCP-TOOL: pcbridge_start
+# MCP-DESC: Start the phone-side pcbridge daemon (idempotent)
+# MCP-DEFAULT-ARGS: start
+# MCP-END
+# MCP-BEGIN
+# MCP-TOOL: pcbridge_stop
+# MCP-DESC: Stop the phone-side pcbridge daemon by pid file
+# MCP-DEFAULT-ARGS: stop
+# MCP-END
+# MCP-BEGIN
+# MCP-TOOL: pcbridge_status
+# MCP-DESC: Report pcbridge daemon state and probe the PC helper
+# MCP-DEFAULT-ARGS: status
+# MCP-END
 # pcbridge - two-way command bridge over plain IP (phone side).
 # Usage: pcbridge start|stop|status|help
 #   start  : launch the bridge daemon in the background

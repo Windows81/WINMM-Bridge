@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+# MCP-BEGIN
+# MCP-TOOL: pcbridge_recv
+# MCP-DESC: Pull a file from the Windows PC to the phone via pcbridge (gzip compressed)
+# MCP-ARG: src string required "Remote file path on the PC"
+# MCP-ARG: dest string optional "Local destination directory on the phone"
+# MCP-END
 import argparse
 import base64
 import gzip
