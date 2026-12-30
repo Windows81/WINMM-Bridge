@@ -27,157 +27,6 @@ function execPythonModule(module, ...args) {
 	return execFileSync("python3", [path.join(REPO, module), ...args], { encoding: "utf8", timeout: 15000 });
 }
 
-function portOpen(port, host = HOST, timeoutMs = 1500) {
-	return new Promise((resolve) => {
-		const s = net.createConnection({ host, port, timeout: timeoutMs }, () => {
-			s.end();
-			resolve(true);
-		});
-		s.on("error", () => resolve(false));
-		s.on("timeout", () => {
-			s.destroy();
-			resolve(false);
-		});
-	});
-}
-
-function sendLine(command) {
-	return new Promise((resolve, reject) => {
-		const sock = net.createConnection({ host: HOST, port: PORT, timeout: 5000 }, () => {
-			sock.write(Buffer.from(command, "utf8") + "\n");
-		});
-		let buf = "";
-		sock.setEncoding("utf8");
-		sock.on("data", (c) => {
-			buf += c;
-			const idx = buf.indexOf("\n");
-			if (idx >= 0) {
-				const line = buf.slice(0, idx);
-				try {
-					sock.end();
-				} catch {}
-				resolve(line);
-			}
-		});
-		sock.on("end", () => {
-			if (buf && !buf.includes("\n")) resolve(buf);
-		});
-		sock.on("error", (e) => reject(e));
-		sock.setTimeout(300000, () => {
-			try {
-				sock.destroy(new Error("timeout"));
-			} catch {}
-			reject(new Error("timeout waiting for bridge reply"));
-		});
-	});
-}
-
-async function pcRun(command, outPath) {
-	const args = [];
-	if (outPath) args.push("-o", outPath);
-	args.push(command);
-
-	try {
-		const out = execPythonModule("pcrun.py", ...args);
-		return (out || "").trim() || "done";
-	} catch (e) {
-		throw new Error((e.stderr || e.message || "").trim() || "pcrun failed");
-	}
-}
-
-async function pcStatus() {
-	const cliOpen = await portOpen(PORT);
-	const helperOpen = await portOpen(HELPER_PORT);
-	let probe = null;
-	let probeErr = null;
-	if (cliOpen) {
-		try {
-			probe = await pcRun("hostname");
-		} catch (e) {
-			probeErr = e.message;
-		}
-	}
-	return JSON.stringify(
-		{
-			name: NAME,
-			version: VERSION,
-			host: HOST,
-			cliPort: PORT,
-			cliListening: cliOpen,
-			helperPort: HELPER_PORT,
-			helperListening: helperOpen,
-			probe: probe,
-			probeError: probeErr,
-		},
-		null,
-		2,
-	);
-}
-
-function pcStart() {
-	try {
-		const out = execPythonModule("pcbridge.py", "start");
-		return (out || "").trim() || "started";
-	} catch (e) {
-		throw new Error((e.stderr || e.message || "").trim());
-	}
-}
-
-function pcStop() {
-	try {
-		const out = execPythonModule("pcbridge.py", "stop");
-		return (out || "").trim() || "stopped";
-	} catch (e) {
-		throw new Error((e.stderr || e.message || "").trim());
-	}
-}
-
-function pcGet(remote, dest, force) {
-	const args = [];
-	if (force) args.push("--force");
-	args.push(remote);
-	if (dest) args.push(dest);
-
-	try {
-		const out = execPythonModule("pcget.py", ...args);
-		return (out || "").trim() || "done";
-	} catch (e) {
-		throw new Error((e.stderr || e.message || "").trim() || "pcget failed");
-	}
-}
-
-function pcPut(src, dest, run, timeout) {
-	const args = [src];
-	if (dest) args.push("-d", dest);
-	if (run) args.push("-r", run);
-	if (timeout) args.push("-t", String(timeout));
-
-	try {
-		const out = execPythonModule("pcput.py", ...args);
-		return (out || "").trim() || "done";
-	} catch (e) {
-		throw new Error((e.stderr || e.message || "").trim() || "pcput failed");
-	}
-}
-
-function pcList() {
-	return listPcModules().join("\\n") || "no pc-*.py modules found";
-}
-
-function pcExec(module, args) {
-	if (!listPcModules().includes(module)) {
-		throw new Error(`unknown module ${module}; use pcbridge_list`);
-	}
-	try {
-		const out = execPythonModule(module, ...(args || []));
-		return (out || "").trim() || "done";
-	} catch (e) {
-		throw new Error((e.stderr || e.message || "").trim() || `${module} failed`);
-	}
-}
-
-const noArgs = { type: "object", properties: {}, additionalProperties: false };
-
 function listPcModules() {
 	try {
 		return fs
@@ -284,18 +133,16 @@ function discoverPreludeTools() {
 	return tools;
 }
 
-
 const ALL_TOOLS = discoverPreludeTools();
 
 // Build the full tool list: hardcoded + prelude-discovered
-
 
 async function run(name, a = {}) {
 	// Prelude-discovered tools
 	const preludeTool = ALL_TOOLS.find((t) => t.name === name);
 	if (preludeTool) {
 		const args = [...(preludeTool._defaultArgs || [])];
-		for (const arg of (preludeTool._args || [])) {
+		for (const arg of preludeTool._args || []) {
 			if (a[arg.name] !== undefined) {
 				args.push(String(a[arg.name]));
 			}
