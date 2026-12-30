@@ -15,42 +15,27 @@ BASE = '/root/.local/state/pcbridge'
 PID_PATH = os.path.join(BASE, 'daemon.pid')
 HELPER_PORT = 2222
 CLI_PORT = 2223
-TOKEN = 'ocbridge-lab-2026'
+TOKEN = b'ocbridge-lab-2026'
 
 
 def log(msg: str):
     print('pcbridge: ' + str(msg), file=sys.stderr)
 
 
-def recv_line(conn: socket.socket, timeout: float = 12):
-    conn.settimeout(timeout)
-    buf = b''
-    while not buf.endswith(b'\n') and len(buf) < 4_000_000:
-        part = conn.recv(65536)
-        if not part:
-            return None
-        buf += part
-    return buf.decode('utf-8', 'replace').strip()
-
-
-def recv_all(conn: socket.socket, timeout: float = 300, idle: float = 0.3) -> str | None:
+def recv_all(conn: socket.socket) -> bytes | None:
     """Read whatever the helper sends (no trailing newline in the new protocol)."""
-    conn.settimeout(timeout)
-    buf = b''
+    buf = []
     try:
         while True:
             part = conn.recv(65536)
             if not part:
                 break
-            buf += part
-            conn.settimeout(idle)
+            buf.append(part)
     except socket.timeout:
         pass
     except Exception:
         pass
-    if not buf:
-        return None
-    return buf.decode('utf-8', 'replace').strip()
+    return b''.join(buf)
 
 
 class Bridge:
@@ -59,11 +44,11 @@ class Bridge:
         self.helper = None
         self.gen = 0
 
-    def accept_helper(self, conn: socket.socket):
-        line = recv_line(conn, 5)
+    def accept_helper(self, helper_conn: socket.socket):
+        line = recv_all(helper_conn)
         if line != TOKEN:
             log('helper rejected bad token')
-            conn.close()
+            helper_conn.close()
             return
         with self.lock:
             if self.helper:
@@ -71,36 +56,31 @@ class Bridge:
                     self.helper.close()
                 except Exception:
                     pass
-            self.helper = conn
+            self.helper = helper_conn
             self.gen += 1
         log('helper connected gen=%d' % self.gen)
 
     def serve_helpers(self):
         while True:
-            s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            helper_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            helper_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            helper_sock.bind(('0.0.0.0', HELPER_PORT))
+            helper_sock.listen(8)
             try:
-                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                s.bind(('0.0.0.0', HELPER_PORT))
-                s.listen(8)
                 while True:
                     try:
-                        conn, _ = s.accept()
-                        threading.Thread(target=self.accept_helper, args=(
-                            conn,), daemon=True).start()
+                        helper_conn, _ = helper_sock.accept()
+                        threading.Thread(
+                            target=self.accept_helper,
+                            args=(helper_conn,), daemon=True,
+                        ).start()
                     except Exception as e:
                         log('accept error: ' + str(e))
             except Exception as e:
                 log('helper listener error: ' + str(e) + '; retrying')
             finally:
-                try:
-                    s.close()
-                except Exception:
-                    pass
+                helper_sock.close()
             time.sleep(1)
-
-    def _get_helper(self):
-        with self.lock:
-            return self.helper
 
     def _drop_helper(self, helper: socket.socket):
         with self.lock:
@@ -112,57 +92,52 @@ class Bridge:
         except Exception:
             pass
 
-    def _forward(self, helper: socket.socket, cmd: str):
-        helper.settimeout(300)
-        helper.sendall((cmd + '\n').encode())
+    def _forward(self, helper: socket.socket, cmd: bytes):
+        helper.sendall(cmd)
         got = recv_all(helper)
         if got is None:
             self._drop_helper(helper)
-            return 'ERROR: helper disconnected'
+            return b'ERROR: helper disconnected'
         return got
 
-    def handle_cli(self, conn: socket.socket):
+    def handle_cli(self, cli_sock: socket.socket):
+        cli_conn, _ = cli_sock.accept()
         try:
-            line = recv_line(conn, 5)
-            if not line:
+            cmd = recv_all(cli_conn)
+            if not cmd:
                 return
-            reply = 'ERROR: PC helper offline'
-            helper = self._get_helper()
-            if helper is not None:
-                for _ in range(3):
-                    try:
-                        reply = self._forward(helper, line)
-                    except Exception as e:
-                        self._drop_helper(helper)
-                        reply = 'ERROR: ' + str(e)
-                    if not reply.startswith('ERROR: helper disconnected'):
-                        break
-                    time.sleep(0.1)
-                    helper = self._get_helper()
-                    if helper is None:
-                        reply = 'ERROR: PC helper offline'
-                        break
-            conn.sendall((reply + '\n').encode())
+            with self.lock:
+                if self.helper is None:
+                    cli_conn.sendall(b'ERROR: PC helper offline')
+                    return
+                try:
+                    reply = self._forward(self.helper, cmd)
+                except Exception as e:
+                    cli_conn.sendall(b'ERROR: ' + str(e).encode())
+                    return
+
+            cli_conn.sendall(reply)
         except Exception as e:
             try:
-                conn.sendall(('ERROR: ' + str(e) + '\n').encode())
+                cli_conn.sendall(b'ERROR: ' + str(e).encode())
             except Exception:
                 pass
         finally:
-            conn.close()
+            cli_conn.close()
 
     def serve_cli(self):
-        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        s.bind(('127.0.0.1', CLI_PORT))
-        s.listen(16)
+        cli_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        cli_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        cli_sock.bind(('127.0.0.1', CLI_PORT))
+        cli_sock.setblocking(False)
+        cli_sock.listen(16)
         while True:
             try:
-                conn, _ = s.accept()
                 threading.Thread(
                     target=self.handle_cli,
-                    args=(conn,), daemon=True,
+                    args=(cli_sock,), daemon=True,
                 ).start()
+
             except Exception as e:
                 log('cli accept error: ' + str(e))
                 time.sleep(0.2)
@@ -212,7 +187,6 @@ def stop():
 def status():
     for port in (HELPER_PORT, CLI_PORT):
         s = socket.socket()
-        s.settimeout(1)
         rc = s.connect_ex(('127.0.0.1', port))
         print('port %d: %s' % (port, 'listening' if rc == 0 else 'closed'))
         s.close()

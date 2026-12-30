@@ -10,14 +10,18 @@ MARK = b"CAND:mspaint_winmm:"
 def run(cmd: str, timeout: float = 300):
     s = socket.create_connection((HOST, PORT), timeout=5)
     s.settimeout(timeout)
-    s.sendall(cmd.encode() + b"\n")
+    s.setblocking(False)
+
+    s.sendall(cmd.encode())
+
     buf = b""
-    while not buf.endswith(b"\n") and len(buf) < 16_000_000:
+    while not buf.endswith(b"\n"):
         part = s.recv(65536)
         if not part:
             break
         buf += part
     s.close()
+
     data = buf.decode("utf-8", "replace").rstrip("\n").rstrip("\r").encode()
     if data.startswith(MARK):
         data = data[len(MARK):]
