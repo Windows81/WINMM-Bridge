@@ -172,7 +172,7 @@ def start():
     os.dup2(fd, 2)
     bridge = Bridge()
     threading.Thread(target=bridge.serve_helpers, daemon=True).start()
-    bridge.serve_cli()
+    # bridge.serve_cli()
 
 
 def stop():
